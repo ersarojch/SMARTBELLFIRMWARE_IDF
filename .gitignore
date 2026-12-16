@@ -1,0 +1,57 @@
+# ESP-IDF build outputs
+build/
+build-*/
+managed_components/
+sdkconfig.old
+
+# Python testing environment
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Generated test results
+test_results/
+test_reports/
+tests/output/
+*.log
+
+# Compiled firmware and binaries
+*.bin
+*.elf
+*.hex
+*.map
+*.o
+
+# IDE and editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# Security credentials and private keys
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+credentials/
+secrets.h
+private_keys/
+signing_keys/
+encryption_keys/
+
+# Temporary files
+*.tmp
+*.bak

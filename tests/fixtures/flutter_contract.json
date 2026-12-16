@@ -1,0 +1,13 @@
+{
+  "repository": "https://github.com/ersarojch/SMARTBELLAPP",
+  "revision": "fd20eb14e05c73f465ef1f7d0fe61791d9bf8914",
+  "device_name": "SmartBell-01",
+  "service_uuid": "28a5d000-7caa-4c1f-9227-7a4e09bd0001",
+  "command_sources": {
+    "lib/ble/ble_controller.dart": ["ADD_HOLIDAY", "ADD_PROFILE", "ADD_SCHEDULE", "CHANGE_PIN", "DELETE_HOLIDAY", "DELETE_PROFILE", "DELETE_SCHEDULE", "GET_HOLIDAYS", "GET_PROFILES", "GET_SCHEDULES", "GET_SECURITY_STATUS", "GET_TIME", "SET_ACTIVE_PROFILE", "TEST_BELL", "UPDATE_HOLIDAY", "UPDATE_PROFILE", "UPDATE_SCHEDULE"],
+    "lib/ble/rtc_sync_request.dart": ["SYNC_RTC"],
+    "lib/ble/rtc_time_request.dart": ["GET_TIME"]
+  },
+  "firmware_only": ["CLEAR_HOLIDAYS", "CLEAR_SCHEDULES", "STOP_BELL"],
+  "controls": ["@BEGIN", "@END", "@CANCEL", "@START:", "@NEXT", "@DATA:", "@DONE"]
+}

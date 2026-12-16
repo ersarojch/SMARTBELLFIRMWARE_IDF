@@ -1,0 +1,83 @@
+ESP32 SMART BELL V1.7 - COPY/PASTE JSON COMMANDS
+================================================
+Serial Monitor 115200 baud, Newline. Send each JSON line separately.
+
+1. GET RTC
+{"cmd":"GET_TIME"}
+
+2. TEST BELL (3 seconds)
+{"cmd":"TEST_BELL","duration":3000}
+
+3. GET PROFILE LIST (Default id=1 exists after first boot)
+{"cmd":"GET_PROFILES"}
+
+4. ADD ANOTHER PROFILE
+{"cmd":"ADD_PROFILE","id":2,"name":"Exam Schedule","description":"Exam day timetable","enabled":true}
+
+5. EDIT PROFILE
+{"cmd":"UPDATE_PROFILE","id":2,"name":"Examination"}
+
+6. SELECT ACTIVE PROFILE (stored in flash)
+{"cmd":"SET_ACTIVE_PROFILE","id":2}
+
+7. ADD SCHEDULE TO PROFILE 2 (change time to 2 minutes in future)
+{"cmd":"ADD_SCHEDULE","id":11,"profile_id":2,"name":"Exam Starts","type":"WEEKLY","days":[0,1,2,3,4,5,6],"time":"09:00","duration":3000,"enabled":true}
+
+8. FETCH SCHEDULES IN ACTIVE PROFILE
+{"cmd":"GET_SCHEDULES"}
+
+9. FETCH SCHEDULES IN DEFAULT PROFILE
+{"cmd":"GET_SCHEDULES","profile_id":1}
+
+10. FETCH ALL SCHEDULES ACROSS PROFILES
+{"cmd":"GET_SCHEDULES","all":true}
+
+11. MOVE AN EXISTING SCHEDULE TO PROFILE 2
+{"cmd":"UPDATE_SCHEDULE","id":1,"profile_id":2}
+
+12. ADD A SINGLE-DATE HOLIDAY
+{"cmd":"ADD_HOLIDAY","id":1,"name":"Public Holiday","type":"HOLIDAY","dates":["2026-12-25"],"enabled":true}
+
+13. ADD MULTIPLE HOLIDAY DATES
+{"cmd":"ADD_HOLIDAY","id":3,"name":"Special Closures","type":"HOLIDAY","dates":["2026-12-01","2026-12-03"],"enabled":true}
+
+14. ADD A VACATION PERIOD (inclusive start/end)
+{"cmd":"ADD_HOLIDAY","id":2,"name":"Winter Vacation","type":"VACATION","start_date":"2026-12-20","end_date":"2027-01-05","enabled":true}
+
+15. GET ALL HOLIDAYS AND VACATIONS
+{"cmd":"GET_HOLIDAYS"}
+
+16. EXTEND VACATION
+{"cmd":"UPDATE_HOLIDAY","id":2,"end_date":"2027-01-07"}
+
+17. TEMPORARILY DISABLE ONE HOLIDAY
+{"cmd":"UPDATE_HOLIDAY","id":1,"enabled":false}
+
+18. RE-ENABLE HOLIDAY
+{"cmd":"UPDATE_HOLIDAY","id":1,"enabled":true}
+
+19. DELETE HOLIDAY
+{"cmd":"DELETE_HOLIDAY","id":1}
+
+20. CLEAR ALL HOLIDAYS (destructive)
+{"cmd":"CLEAR_HOLIDAYS","confirm":true}
+
+21. RETURN TO DEFAULT PROFILE
+{"cmd":"SET_ACTIVE_PROFILE","id":1}
+
+22. DELETE PROFILE 2 (must be inactive AND contain no schedules)
+{"cmd":"DELETE_PROFILE","id":2}
+
+23. SYNC RTC TO PHONE'S CURRENT LOCAL DATE AND TIME (update example)
+{"cmd":"SYNC_RTC","datetime":"2026-11-25T14:00:00"}
+
+24. STOP BELL / CLEAR PENDING
+{"cmd":"STOP_BELL"}
+
+NOTES:
+- DO NOT send all commands at once; each is separate JSON input.
+- To test a holiday, choose TODAY's RTC date and create a future bell for TODAY.
+- The scheduled bell must NOT ring on that enabled holiday; TEST_BELL still should.
+- After reboot repeat GET_PROFILES, GET_HOLIDAYS and GET_SCHEDULES.
+- Do not delete an active profile. Delete/move its schedules first.
+- The Flutter app needs new profile/holiday command integration later.

@@ -1,0 +1,54 @@
+--- a/firmware/components/bell_profiles/bell_profiles.c
++++ b/firmware/components/bell_profiles/bell_profiles.c
+@@ -255,8 +255,16 @@
+         return ESP_ERR_INVALID_STATE;
+     }
+     loaded = false;
+-    esp_err_t error = bell_storage_read_string(storage_namespace, profile_key, payload, BELL_PROFILE_JSON_MAX_BYTES + 1);
+-    if (error == ESP_ERR_NVS_NOT_FOUND) {
++    bool exists;
++    esp_err_t error = bell_storage_key_exists(storage_namespace, profile_key, &exists);
++    if (error == ESP_OK && exists) {
++        error = bell_storage_read_string(storage_namespace, profile_key, payload, BELL_PROFILE_JSON_MAX_BYTES + 1);
++        if (error == ESP_ERR_NVS_NOT_FOUND) {
++            write_blocked = true;
++            error = ESP_ERR_INVALID_RESPONSE;
++        }
++    }
++    if (error == ESP_OK && !exists) {
+         candidate = (profile_list_t){.active_id = BELL_DEFAULT_PROFILE_ID, .count = 1,
+                                      .items = {{.id = BELL_DEFAULT_PROFILE_ID, .name = "Default", .enabled = true}}};
+         const char *reason = save_candidate();
+--- a/firmware/components/bell_schedule/bell_schedule.c
++++ b/firmware/components/bell_schedule/bell_schedule.c
+@@ -86,10 +86,15 @@
+ {
+     candidate.count = 0;
+     list_exists = false;
+-    esp_err_t error = bell_storage_read_string(storage_namespace, schedule_key, payload,
+-                                               BELL_SCHEDULE_JSON_MAX_BYTES + 1);
++    bool exists;
++    esp_err_t error = bell_storage_key_exists(storage_namespace, schedule_key, &exists);
++    if (error != ESP_OK || !exists) {
++        return error;
++    }
++    error = bell_storage_read_string(storage_namespace, schedule_key, payload, BELL_SCHEDULE_JSON_MAX_BYTES + 1);
+     if (error == ESP_ERR_NVS_NOT_FOUND) {
+-        return ESP_OK;
++        write_blocked = true;
++        return ESP_ERR_INVALID_RESPONSE;
+     }
+     if (error != ESP_OK) {
+         return error;
+--- a/firmware/components/bell_output/bell_output.c
++++ b/firmware/components/bell_output/bell_output.c
+@@ -58,6 +58,9 @@
+     // The current ring's one-shot is armed until its own expiry is dispatched.
+     bool expired = ringing && !esp_timer_is_active(ring_timer);
+     esp_err_t error = expired ? stop_locked() : ESP_OK;
++    if (expired && error != ESP_OK && ringing) {
++        error = stop_locked(); // Retry a transient GPIO-off error once.
++    }
+     pthread_mutex_unlock(&output_mutex);
+ 
+     if (error != ESP_OK) {

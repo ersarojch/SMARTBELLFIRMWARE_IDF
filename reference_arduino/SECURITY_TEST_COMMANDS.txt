@@ -1,0 +1,43 @@
+ESP32 SMART BELL V1.8 - BLE SECURITY TEST COMMANDS
+==================================================
+
+Use nRF Connect - NOT Arduino Serial Monitor - for security commands.
+Connect to SmartBell-01; RX characteristic ends 0003; TX notify ends 0004.
+Request MTU 247 for short JSON replies. Android pairing dialog: initial PIN 123456.
+
+1. GET SECURITY STATUS
+{"cmd":"GET_SECURITY_STATUS"}
+
+2. CHANGE PAIRING PIN (EXAMPLE NEW PIN 654321)
+{"cmd":"CHANGE_PIN","current_pin":"123456","new_pin":"654321"}
+
+3. RESTART + FORGET OLD BLUETOOTH BOND ON PHONE.
+Pair again with 654321, then:
+{"cmd":"GET_SECURITY_STATUS"}
+
+4. READ RTC
+{"cmd":"GET_TIME"}
+
+5. READ ACTIVE PROFILE
+{"cmd":"GET_PROFILES"}
+
+6. READ SCHEDULES
+{"cmd":"GET_SCHEDULES"}
+
+7. READ HOLIDAYS
+{"cmd":"GET_HOLIDAYS"}
+
+8. TEST LED
+{"cmd":"TEST_BELL","duration":3000}
+
+9. CHANGE PIN AGAIN (example)
+{"cmd":"CHANGE_PIN","current_pin":"654321","new_pin":"735284"}
+
+10. FORGOTTEN PIN:
+Hold GPIO25 LOW (button to GND) continuously for 10 seconds.
+ESP32 will restart, clear bonds and use 123456 again. Forget bond on phone.
+Re-pair with 123456 then change PIN immediately.
+
+Note: Changing the BLE PIN and clearing bonds does NOT erase schedules,
+profiles, holidays or DS3231 time. Existing V1.7 commands still work over USB
+Serial for local testing, but SECURITY commands deliberately operate via BLE only.

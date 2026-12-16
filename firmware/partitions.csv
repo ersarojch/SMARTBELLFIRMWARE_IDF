@@ -1,0 +1,5 @@
+# Name, Type, SubType, Offset, Size, Flags
+# Match the NVS range of the standard Arduino ESP32 Dev Module 4 MB layout.
+nvs,     data, nvs,     0x9000,  0x5000,
+# Leave 0xe000-0xffff free of M4 partitions to preserve legacy OTA metadata.
+factory, app,  factory, 0x10000, 1M,
