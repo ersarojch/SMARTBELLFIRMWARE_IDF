@@ -17,10 +17,10 @@ static void run_bell_command(char command)
 {
     switch (command) {
     case '1':
-        bell_output_start(1000);
+        bell_output_start(BELL_MIN_DURATION_MS);
         break;
     case '3':
-        bell_output_start(3000);
+        bell_output_start(BELL_BENCH_RING_DURATION_MS);
         break;
     case '5':
         bell_output_start(5000);
@@ -32,10 +32,10 @@ static void run_bell_command(char command)
         ESP_LOGI(TAG, "Ringing: %s", bell_output_is_ringing() ? "yes" : "no");
         break;
     case 'i':
-        bell_output_start(999);
+        bell_output_start(BELL_MIN_DURATION_MS - 1);
         break;
     case 'o':
-        bell_output_start(60001);
+        bell_output_start(BELL_MAX_DURATION_MS + 1);
         break;
     default:
         ESP_LOGW(TAG, "Unknown test command");

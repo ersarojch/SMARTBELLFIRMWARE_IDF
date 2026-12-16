@@ -15,7 +15,7 @@
 #include "rtc_driver.h"
 #include "sdkconfig.h"
 
-#ifdef CONFIG_SMARTBELL_SCHEDULER_BENCH
+#ifdef CONFIG_SMARTBELL_SCHEDULER_ENABLED
 #include "bell_scheduler.h"
 #endif
 
@@ -145,7 +145,7 @@ static void sync_rtc(const cJSON *request, command_reply_t *reply)
         rtc_datetime_t datetime;
         esp_err_t error = ESP_ERR_INVALID_ARG;
         if (parse_datetime(field->valuestring, &datetime)) {
-#ifdef CONFIG_SMARTBELL_SCHEDULER_BENCH
+#ifdef CONFIG_SMARTBELL_SCHEDULER_ENABLED
             error = bell_scheduler_set_time(&datetime);
 #else
             error = rtc_driver_set_time(&datetime);
@@ -178,7 +178,7 @@ static void test_bell(const cJSON *request, command_reply_t *reply)
         reply->message = "Bell is already ringing";
         return;
     }
-#ifdef CONFIG_SMARTBELL_SCHEDULER_BENCH
+#ifdef CONFIG_SMARTBELL_SCHEDULER_ENABLED
     esp_err_t error = bell_scheduler_start_manual((uint32_t)field->valueint);
 #else
     esp_err_t error = bell_output_start((uint32_t)field->valueint);
@@ -252,14 +252,14 @@ static void clear_schedules(const cJSON *request, command_reply_t *reply)
         reply->message = "Use confirm:true to erase all schedules";
         return;
     }
-#ifdef CONFIG_SMARTBELL_SCHEDULER_BENCH
+#ifdef CONFIG_SMARTBELL_SCHEDULER_ENABLED
     if (bell_scheduler_begin_edit() != ESP_OK) {
         reply->message = "Unable to save changes to flash: scheduler unavailable";
         return;
     }
 #endif
     bell_schedule_result_t result = bell_schedule_clear();
-#ifdef CONFIG_SMARTBELL_SCHEDULER_BENCH
+#ifdef CONFIG_SMARTBELL_SCHEDULER_ENABLED
     bell_scheduler_end_edit(result.error == NULL ? BELL_SCHEDULE_EDIT_CLEARED : BELL_SCHEDULE_EDIT_FAILED, 0);
 #endif
     report_schedule_result(result, 0, reply);
@@ -281,7 +281,7 @@ static void modify_schedule(const cJSON *request, command_reply_t *reply)
     int32_t id = field->valueint;
     bell_schedule_result_t result;
     const char *action;
-#ifdef CONFIG_SMARTBELL_SCHEDULER_BENCH
+#ifdef CONFIG_SMARTBELL_SCHEDULER_ENABLED
     if (bell_scheduler_begin_edit() != ESP_OK) {
         reply->message = "Unable to save changes to flash: scheduler unavailable";
         reply->id = id;
@@ -298,11 +298,11 @@ static void modify_schedule(const cJSON *request, command_reply_t *reply)
     } else {
         result = bell_schedule_delete(id);
         action = "deleted from flash";
-#ifdef CONFIG_SMARTBELL_SCHEDULER_BENCH
+#ifdef CONFIG_SMARTBELL_SCHEDULER_ENABLED
         edit = BELL_SCHEDULE_EDIT_DELETED;
 #endif
     }
-#ifdef CONFIG_SMARTBELL_SCHEDULER_BENCH
+#ifdef CONFIG_SMARTBELL_SCHEDULER_ENABLED
     bell_scheduler_end_edit(result.error == NULL ? edit : BELL_SCHEDULE_EDIT_FAILED, id);
 #endif
     report_schedule_result(result, id, reply);
@@ -490,7 +490,7 @@ static bool dispatch(const cJSON *request, command_reply_t *reply)
     } else if (strcmp(reply->cmd, "TEST_BELL") == 0) {
         test_bell(request, reply);
     } else if (strcmp(reply->cmd, "STOP_BELL") == 0) {
-#ifdef CONFIG_SMARTBELL_SCHEDULER_BENCH
+#ifdef CONFIG_SMARTBELL_SCHEDULER_ENABLED
         reply->success = bell_scheduler_stop_all() == ESP_OK;
 #else
         reply->success = bell_output_stop() == ESP_OK;

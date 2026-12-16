@@ -1,0 +1,305 @@
+menu "SmartBell Configuration"
+
+    menu "Product Information"
+
+        config SMARTBELL_PRODUCT_NAME
+            string "Product name"
+            default "SmartBell"
+            help
+                Product label printed in the Development startup summary.
+                Use 1 to 32 UTF-8 bytes.
+
+        config SMARTBELL_PRODUCT_MODEL
+            string "Product model"
+            default ""
+            help
+                Shared model label for this firmware build, up to 32 UTF-8 bytes.
+                Leave empty when no model has been assigned.
+
+        config SMARTBELL_HARDWARE_REVISION
+            string "Hardware revision"
+            default ""
+            help
+                Shared board revision label, up to 32 UTF-8 bytes.
+                Leave empty when the revision has not been assigned.
+
+    endmenu
+
+    menu "Device Identification"
+
+        config SMARTBELL_BLE_AUTO_NAMING
+            bool "Enable automatic BLE device naming"
+            default y
+            help
+                Append the last three bytes of the factory MAC to the BLE
+                advertising name prefix. Clear this option to use the legacy name.
+                Both modes retain the SmartBell service UUID.
+
+        config SMARTBELL_BLE_NAME_PREFIX
+            string "BLE advertising name prefix" if SMARTBELL_BLE_AUTO_NAMING
+            default "SmartBell"
+            help
+                Use 1 to 22 printable UTF-8 bytes. Firmware appends a hyphen
+                and six uppercase hexadecimal digits from the factory MAC.
+
+        config SMARTBELL_DEVICE_ID_PREFIX
+            string "Device ID prefix"
+            default "SB"
+            help
+                Use 1 to 12 uppercase ASCII letters or digits. The ID appends
+                a hyphen and all 12 hexadecimal digits of the factory MAC.
+                Keep this prefix stable across releases for the same product.
+
+        config SMARTBELL_BLE_LEGACY_NAME
+            string "Legacy BLE advertising name" if !SMARTBELL_BLE_AUTO_NAMING
+            default "SmartBell-01"
+            help
+                Use 1 to 29 printable UTF-8 bytes. This complete name is used
+                with automatic naming disabled.
+
+    endmenu
+
+    menu "Hardware Configuration"
+
+        comment "Use distinct pins that are available on your ESP32 module"
+
+        config SMARTBELL_LED_GPIO
+            int "LED GPIO"
+            range 0 SOC_GPIO_OUT_RANGE_MAX
+            default 2
+            help
+                Output pin for the bell status LED. Verify external loading of
+                GPIO2 because ESP32 samples it during reset.
+
+        config SMARTBELL_LED_ACTIVE_LEVEL
+            int "LED active level (0 low, 1 high)"
+            range 0 1
+            default 1
+            help
+                Logic level that turns on the LED. Firmware initializes the
+                output latch to the opposite level before enabling output.
+
+        config SMARTBELL_RELAY_GPIO
+            int "Relay GPIO"
+            range 0 SOC_GPIO_OUT_RANGE_MAX
+            default 16
+            help
+                Output pin for the relay driver. GPIO16 is available on the
+                current board. Check its availability on other ESP32 modules.
+
+        config SMARTBELL_RELAY_ACTIVE_LEVEL
+            int "Relay active level (0 low, 1 high)"
+            range 0 1
+            default 0
+            help
+                Logic level that energizes the relay. Set it to match the
+                driver so startup and timer expiry set the relay inactive.
+
+        config SMARTBELL_PIN_RECOVERY_GPIO
+            int "PIN recovery button GPIO"
+            range 0 SOC_GPIO_OUT_RANGE_MAX
+            default 4
+            help
+                Input pin with an internal pull resistor. The tested board and
+                Arduino wiring use GPIO4. Select GPIO25 on boards wired there.
+
+        config SMARTBELL_PIN_RECOVERY_ACTIVE_LEVEL
+            int "PIN recovery button active level (0 low, 1 high)"
+            range 0 1
+            default 0
+            help
+                Select low for a switch to ground with the internal pull-up.
+                Select high for a switch to 3.3 V with the internal pull-down.
+
+        config SMARTBELL_RTC_SDA_GPIO
+            int "DS3231 I2C SDA GPIO"
+            range 0 SOC_GPIO_OUT_RANGE_MAX
+            default 21
+            help
+                Bidirectional open-drain I2C data pin with external bus pull-up.
+
+        config SMARTBELL_RTC_SCL_GPIO
+            int "DS3231 I2C SCL GPIO"
+            range 0 SOC_GPIO_OUT_RANGE_MAX
+            default 22
+            help
+                Bidirectional open-drain I2C clock pin with external bus pull-up.
+
+        choice SMARTBELL_RTC_I2C_SPEED
+            prompt "DS3231 I2C clock frequency"
+            default SMARTBELL_RTC_I2C_100_KHZ
+            help
+                Select the DS3231 I2C bus speed. Verify the wiring and external
+                pull-ups on the actual board before using Fast-mode.
+
+            config SMARTBELL_RTC_I2C_100_KHZ
+                bool "100 kHz (Standard-mode)"
+                help
+                    Use the clock rate verified on the existing board.
+
+            config SMARTBELL_RTC_I2C_400_KHZ
+                bool "400 kHz (Fast-mode)"
+                help
+                    Use the DS3231 Fast-mode rate on a bus designed for it.
+        endchoice
+
+        config SMARTBELL_RTC_I2C_CLOCK_HZ
+            int
+            default 400000 if SMARTBELL_RTC_I2C_400_KHZ
+            default 100000
+
+        config SMARTBELL_RTC_I2C_TIMEOUT_MS
+            int "DS3231 I2C transaction timeout (ms)"
+            range 10 250
+            default 50
+            help
+                Timeout for an individual probe or register transaction.
+                Use a value no greater than the enabled scheduler's RTC poll interval.
+
+    endmenu
+
+    menu "BLE Configuration"
+        visible if BT_BLUEDROID_ENABLED
+
+        comment "Set the advertising name under Device Identification"
+        comment "MTU 247, JSON limits and TX timeout are fixed for app compatibility"
+
+        config SMARTBELL_BLE_ADV_INTERVAL_MIN
+            int "Minimum advertising interval (0.625 ms units)"
+            range 32 16384
+            default 32
+            help
+                Minimum connectable advertising interval, 20 ms at the default.
+                Keep it at or below the maximum advertising interval.
+
+        config SMARTBELL_BLE_ADV_INTERVAL_MAX
+            int "Maximum advertising interval (0.625 ms units)"
+            range 32 16384
+            default 64
+            help
+                Maximum connectable advertising interval, 40 ms at the default.
+                Longer intervals can increase discovery latency.
+
+        config SMARTBELL_BLE_RX_IDLE_TIMEOUT_MS
+            int "Multipart request receive idle timeout (ms)"
+            range 30000 120000
+            default 30000
+            help
+                Discard an incomplete multipart request after this idle time.
+                The minimum keeps the existing 30-second receive window.
+                The response transmit timeout remains fixed at 120 seconds.
+
+    endmenu
+
+    menu "Scheduler Configuration"
+
+        comment "Schedule, profile, holiday and ring duration limits are fixed"
+
+        config SMARTBELL_SCHEDULER_RTC_POLL_MS
+            int "RTC schedule evaluation interval (ms)"
+            range 50 1000
+            default 250
+            help
+                Time between RTC samples for the automatic scheduler.
+                Use a multiple of the 50 ms scheduler task tick.
+                The I2C transaction timeout must fit within this interval.
+
+    endmenu
+
+    menu "Security Configuration"
+
+        config SMARTBELL_FACTORY_PAIRING_PIN
+            string "Factory pairing PIN (six digits)" if BT_BLUEDROID_ENABLED
+            default "123456"
+            help
+                Shared initial and physical-recovery PIN for this firmware build.
+                Enter six digits, including any leading zeros. This setting is
+                stored in the build configuration and firmware image. A device
+                with a saved PIN keeps it until a PIN change or physical recovery.
+                Factory pairing still requires the user to change the PIN.
+
+        config SMARTBELL_PIN_RECOVERY_HOLD_MS
+            int "PIN recovery button hold time (ms)"
+            range 1000 60000
+            default 10000
+            help
+                Continuous hold before staging PIN recovery. The 50 ms debounce
+                interval is added to the hold. A stable release after boot is
+                required before the button can trigger recovery.
+
+    endmenu
+
+    menu "Development Configuration"
+
+        choice SMARTBELL_BUILD_MODE
+            prompt "Firmware build mode"
+            default SMARTBELL_MODE_DEVELOPMENT
+            help
+                Select bench tools or normal product operation.
+                Production uses authenticated BLE and always includes the scheduler.
+
+            config SMARTBELL_MODE_DEVELOPMENT
+                bool "Development"
+                help
+                    Enable the configuration summary and expose serial bench
+                    tools and runtime diagnostic settings.
+
+            config SMARTBELL_MODE_PRODUCTION
+                bool "Production"
+                help
+                    Use automatic scheduling and authenticated BLE. Excludes
+                    UART command receivers and Development diagnostics.
+        endchoice
+
+        if SMARTBELL_MODE_DEVELOPMENT
+
+            config SMARTBELL_BELL_OUTPUT_TEST
+                bool "Enable SmartBell UART bench commands"
+                depends on ESP_CONSOLE_UART
+                default n
+                help
+                    Use the legacy manual LED, relay and RTC test console.
+                    Enabling it disables UART JSON and the bench scheduler.
+
+            config SMARTBELL_UART_JSON
+                bool "Enable UART JSON commands"
+                depends on ESP_CONSOLE_UART && !SMARTBELL_BELL_OUTPUT_TEST
+                default y
+                help
+                    Run the JSON receiver on the configured 115200 baud UART
+                    console. Use this interface on the development bench.
+
+            config SMARTBELL_SCHEDULER_BENCH
+                bool "Enable automatic scheduler on the development bench"
+                depends on ESP_CONSOLE_UART && !SMARTBELL_BELL_OUTPUT_TEST
+                default y
+                help
+                    Evaluate schedules on the bench using the same RTC, active
+                    profile and holiday checks as Production.
+
+            config SMARTBELL_SERIAL_APP_COMMANDS
+                bool "Show only app commands and recovery button events after startup"
+                depends on BT_BLUEDROID_ENABLED && ESP_CONSOLE_UART && !SMARTBELL_BELL_OUTPUT_TEST
+                default y
+                help
+                    After the startup summary, print recognized authenticated
+                    app command names and debounced button transitions on serial.
+                    UART JSON replies are still sent. Clear this option for normal logs.
+
+            config SMARTBELL_TASK_STACK_DIAGNOSTICS
+                bool "Log BLE and scheduler resource diagnostics"
+                depends on BT_BLUEDROID_ENABLED || SMARTBELL_SCHEDULER_BENCH
+                default y
+                help
+                    Include existing stack high-water and BLE transfer heap
+                    samples. Clear app-command-only serial output to see the logs.
+
+        endif
+
+    endmenu
+
+    config SMARTBELL_SCHEDULER_ENABLED
+        bool
+        default y if SMARTBELL_MODE_PRODUCTION || SMARTBELL_SCHEDULER_BENCH
+
+endmenu

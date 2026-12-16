@@ -8,9 +8,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "bell_ble_advertising.h"
 #include "bell_ble_transfer.h"
 #include "bell_commands.h"
 #include "bell_config.h"
+#include "bell_identity.h"
 #include "bell_security.h"
 #include "esp_bt.h"
 #include "esp_bt_main.h"
@@ -29,7 +31,9 @@ enum {
     APP_ID = 0,
     ATT_DEFAULT_MTU = 23,
     ATT_HEADER_BYTES = 3,
-    READY_SERVICE = 1, READY_ADV = 2, READY_SCAN = 4, READY_ALL = 7,
+    READY_SERVICE = 1, READY_ADV = 2, READY_SCAN = 4,
+    READY_PACKETS = READY_ADV | READY_SCAN,
+    READY_ALL = READY_SERVICE | READY_PACKETS,
     WORKER_PRIORITY = 4,
     WORKER_POLL_MS = 25,
     NOTIFY_TIMEOUT_US = 1000000,
@@ -38,7 +42,6 @@ enum {
 };
 
 static const char *const TAG = "BLE";
-static const char device_name[] = "SmartBell-01";
 static const char status_text[] = "SmartBell V1.8 Secure";
 static const char ready_text[] = "{\"status\":\"ready\"}";
 static const uint16_t primary_uuid = ESP_GATT_UUID_PRI_SERVICE;
@@ -75,12 +78,8 @@ static const esp_gatts_attr_db_t attributes[ATTR_COUNT] = {
                                         2, 0, NULL}},
 };
 
-static esp_ble_adv_data_t adv_data = {.min_interval = 0x20, .max_interval = 0x40,
-    .service_uuid_len = sizeof(service_uuid), .p_service_uuid = (uint8_t *)service_uuid,
-    .flag = ESP_BLE_ADV_FLAG_GEN_DISC | ESP_BLE_ADV_FLAG_BREDR_NOT_SPT};
-static esp_ble_adv_data_t scan_data = {.set_scan_rsp = true, .include_name = true, .include_txpower = true,
-                                       .min_interval = 0x20, .max_interval = 0x40};
-static esp_ble_adv_params_t adv_parameters = {.adv_int_min = 0x20, .adv_int_max = 0x40,
+static esp_ble_adv_params_t adv_parameters = {.adv_int_min = BELL_BLE_ADV_INTERVAL_MIN,
+    .adv_int_max = BELL_BLE_ADV_INTERVAL_MAX,
     .adv_type = ADV_TYPE_IND, .own_addr_type = BLE_ADDR_TYPE_PUBLIC, .peer_addr_type = BLE_ADDR_TYPE_PUBLIC,
     .channel_map = ADV_CHNL_ALL, .adv_filter_policy = ADV_FILTER_ALLOW_SCAN_ANY_CON_ANY};
 
@@ -173,25 +172,30 @@ static void setup_failure(const char *step, int error)
 static void mark_ready(uint8_t flag)
 {
     portENTER_CRITICAL(&state_lock);
+    bool packets_were_ready = (ready_flags & READY_PACKETS) == READY_PACKETS;
     ready_flags |= flag;
+    bool packets_completed = !setup_failed && !packets_were_ready && (ready_flags & READY_PACKETS) == READY_PACKETS;
     portEXIT_CRITICAL(&state_lock);
+    if (packets_completed) {
+        ESP_LOGI(TAG, "Advertising configuration complete");
+    }
 }
 
 static void gap_callback(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param)
 {
     switch (event) {
-    case ESP_GAP_BLE_ADV_DATA_SET_COMPLETE_EVT:
-        if (param->adv_data_cmpl.status == ESP_BT_STATUS_SUCCESS) {
+    case ESP_GAP_BLE_ADV_DATA_RAW_SET_COMPLETE_EVT:
+        if (param->adv_data_raw_cmpl.status == ESP_BT_STATUS_SUCCESS) {
             mark_ready(READY_ADV);
         } else {
-            setup_failure("Advertising data", param->adv_data_cmpl.status);
+            setup_failure("Advertising data", param->adv_data_raw_cmpl.status);
         }
         break;
-    case ESP_GAP_BLE_SCAN_RSP_DATA_SET_COMPLETE_EVT:
-        if (param->scan_rsp_data_cmpl.status == ESP_BT_STATUS_SUCCESS) {
+    case ESP_GAP_BLE_SCAN_RSP_DATA_RAW_SET_COMPLETE_EVT:
+        if (param->scan_rsp_data_raw_cmpl.status == ESP_BT_STATUS_SUCCESS) {
             mark_ready(READY_SCAN);
         } else {
-            setup_failure("Scan response data", param->scan_rsp_data_cmpl.status);
+            setup_failure("Scan response data", param->scan_rsp_data_raw_cmpl.status);
         }
         break;
     case ESP_GAP_BLE_ADV_START_COMPLETE_EVT:
@@ -249,8 +253,10 @@ static void gap_callback(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *p
         portEXIT_CRITICAL(&state_lock);
         if (current && accepted) {
             ESP_LOGI("SECURITY", "Authenticated encrypted BLE link established");
+        } else if (current && auth->success) {
+            ESP_LOGW("SECURITY", "Authentication mode refused (mode 0x%02X)", (unsigned)auth->auth_mode);
         } else if (current) {
-            ESP_LOGW("SECURITY", "Authentication failed");
+            ESP_LOGW("SECURITY", "Authentication failed (reason 0x%02X)", (unsigned)auth->fail_reason);
         }
         break;
     }
@@ -269,14 +275,15 @@ static void gap_callback(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *p
 static void connected(const esp_ble_gatts_cb_param_t *param, esp_gatt_if_t gatts_if)
 {
     portENTER_CRITICAL(&state_lock);
-    bool accept = start_requested && !setup_failed && bell_security_is_ready() &&
-                  ready_flags == READY_ALL && !session.connected;
+    bool ready = start_requested && !setup_failed && ready_flags == READY_ALL;
+    bool busy = session.connected;
+    bool accept = ready && !busy && bell_security_is_ready();
     if (accept) {
         adv_phase = ADV_IDLE; // Connectable advertising ends on connection.
         ++generation;
         session = (ble_session_t){.connected = true, .conn_id = param->connect.conn_id, .mtu = ATT_DEFAULT_MTU};
         memcpy(session.peer, param->connect.remote_bda, ESP_BD_ADDR_LEN);
-    } else if (!session.connected) {
+    } else if (!busy) {
         adv_phase = ADV_IDLE;
     }
     portEXIT_CRITICAL(&state_lock);
@@ -284,6 +291,8 @@ static void connected(const esp_ble_gatts_cb_param_t *param, esp_gatt_if_t gatts
         ESP_LOGI(TAG, "Device connected; awaiting authentication");
     } else {
         esp_ble_gatts_close(gatts_if, param->connect.conn_id);
+        ESP_LOGW(TAG, "Connection refused (%s)", !ready ? "GATT service unavailable" :
+                 busy ? "another phone is connected" : "PIN configuration unavailable");
     }
 }
 
@@ -300,7 +309,7 @@ static void disconnected(const esp_ble_gatts_cb_param_t *param)
     portEXIT_CRITICAL(&state_lock);
     if (current) {
         xQueueReset(rx_queue);
-        ESP_LOGI(TAG, "Device disconnected");
+        ESP_LOGI(TAG, "Device disconnected (reason 0x%02X)", (unsigned)param->disconnect.reason);
     }
 }
 
@@ -433,7 +442,8 @@ static void gatts_callback(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, e
     case ESP_GATTS_START_EVT:
         if (param->start.status == ESP_GATT_OK) {
             mark_ready(READY_SERVICE);
-            ESP_LOGI(TAG, "GATT service ready");
+            ESP_LOGI(TAG, "GATT service ready (RX handle %u, TX handle %u)",
+                     (unsigned)handles[RX_VALUE], (unsigned)handles[TX_VALUE]);
         } else {
             setup_failure("GATT service start", param->start.status);
         }
@@ -747,12 +757,14 @@ static void process_write(const rx_item_t *item, worker_session_t *worker_sessio
         publish_response(item, result.bytes, result.length, false);
     } else if (result.action == BELL_BLE_TRANSFER_FRAME || result.action == BELL_BLE_TRANSFER_DONE) {
         cached = publish_response(item, result.bytes, result.length, true);
+#ifdef CONFIG_SMARTBELL_TASK_STACK_DIAGNOSTICS
         if (cached && result.action == BELL_BLE_TRANSFER_DONE) {
             ESP_LOGI("BLE_TX", "Transfer completed; heap %" PRIu32 " bytes, minimum %" PRIu32
                      " bytes, worker stack minimum %u bytes",
                      esp_get_free_heap_size(), esp_get_minimum_free_heap_size(),
                      (unsigned)uxTaskGetStackHighWaterMark(NULL));
         }
+#endif
     }
     if (processed_command) {
         bell_security_pin_reply_ready(cached, esp_timer_get_time() / 1000);
@@ -762,7 +774,9 @@ static void process_write(const rx_item_t *item, worker_session_t *worker_sessio
 static void worker(void *arg)
 {
     (void)arg;
+#ifdef CONFIG_SMARTBELL_TASK_STACK_DIAGNOSTICS
     bool reported_stack = false;
+#endif
     worker_session_t worker_session = {0};
     for (;;) {
         maintain_radio();
@@ -793,17 +807,45 @@ static void worker(void *arg)
             if (xQueueReceive(rx_queue, &item, pdMS_TO_TICKS(WORKER_POLL_MS)) == pdTRUE) {
                 process_write(&item, &worker_session);
                 memset(&item, 0, sizeof(item));
+#ifdef CONFIG_SMARTBELL_TASK_STACK_DIAGNOSTICS
                 if (!reported_stack) {
                     ESP_LOGI(TAG, "Worker minimum free stack so far: %u bytes",
                              (unsigned)uxTaskGetStackHighWaterMark(NULL));
                     reported_stack = true;
                 }
+#endif
             }
         }
     }
 }
 
-static esp_err_t initialize_stack(void)
+static esp_err_t configure_advertising(const char *name)
+{
+    bell_ble_advertising_t packets;
+    esp_err_t error = bell_ble_build_advertising(service_uuid, name, &packets);
+    if (error != ESP_OK) {
+        ESP_LOGE(TAG, "Invalid advertising payload (%s)", esp_err_to_name(error));
+        return error;
+    }
+    error = esp_ble_gap_set_device_name(name);
+    if (error != ESP_OK) {
+        ESP_LOGE(TAG, "GAP name submission failed (%s)", esp_err_to_name(error));
+        return error;
+    }
+    // Bluedroid copies the raw buffers on submission and confirms each one later.
+    error = esp_ble_gap_config_adv_data_raw(packets.primary, sizeof(packets.primary));
+    if (error != ESP_OK) {
+        ESP_LOGE(TAG, "Advertising data submission failed (%s)", esp_err_to_name(error));
+        return error;
+    }
+    error = esp_ble_gap_config_scan_rsp_data_raw(packets.scan_response, packets.scan_response_length);
+    if (error != ESP_OK) {
+        ESP_LOGE(TAG, "Scan response submission failed (%s)", esp_err_to_name(error));
+    }
+    return error;
+}
+
+static esp_err_t initialize_stack(const char *name)
 {
     esp_bt_controller_config_t config = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
     esp_err_t error = esp_bt_controller_init(&config);
@@ -815,17 +857,20 @@ static esp_err_t initialize_stack(void)
     if (error == ESP_OK) error = bell_security_apply_pending(bell_security_revoke_bluedroid_bonds);
     if (error == ESP_OK) error = esp_ble_gap_register_callback(gap_callback);
     if (error == ESP_OK) error = esp_ble_gatts_register_callback(gatts_callback);
-    if (error == ESP_OK) error = esp_ble_gap_set_device_name(device_name);
     if (error == ESP_OK) error = esp_ble_gatt_set_local_mtu(BELL_BLE_PREFERRED_MTU);
     if (error == ESP_OK) error = bell_security_configure_bluedroid();
-    if (error == ESP_OK) error = esp_ble_gap_config_adv_data(&adv_data);
-    if (error == ESP_OK) error = esp_ble_gap_config_adv_data(&scan_data);
+    if (error == ESP_OK) error = configure_advertising(name);
     if (error == ESP_OK) error = esp_ble_gatts_app_register(APP_ID);
     return error;
 }
 
 esp_err_t bell_ble_init(void)
 {
+    const char *name = bell_identity_get_ble_name();
+    if (name == NULL) {
+        ESP_LOGE(TAG, "BLE requires a valid factory identity");
+        return ESP_ERR_INVALID_STATE;
+    }
     portENTER_CRITICAL(&state_lock);
     bool already_attempted = attempted;
     bool available = initialized && !setup_failed;
@@ -835,7 +880,7 @@ esp_err_t bell_ble_init(void)
         return available ? ESP_OK : ESP_ERR_INVALID_STATE;
     }
     rx_queue = xQueueCreateStatic(BELL_BLE_QUEUE_DEPTH, sizeof(rx_item_t), queue_data, &queue_buffer);
-    esp_err_t error = rx_queue != NULL ? initialize_stack() : ESP_ERR_NO_MEM;
+    esp_err_t error = rx_queue != NULL ? initialize_stack(name) : ESP_ERR_NO_MEM;
     if (error != ESP_OK) {
         setup_failure("Bluedroid initialization", error);
         // No advertising has been requested yet. Release any synchronously initialized layers.

@@ -27,7 +27,8 @@ static void (*prepare_restart)(void);
 static void poll_recovery_button(bell_security_button_t *button, int64_t now_ms)
 {
     bool was_pressed = button->debounced_pressed;
-    bool recover = bell_security_sample_button(button, gpio_get_level(BELL_SECURITY_RESET_GPIO) == 0, now_ms);
+    bool pressed = gpio_get_level(BELL_SECURITY_RESET_GPIO) == BELL_SECURITY_RESET_ACTIVE_LEVEL;
+    bool recover = bell_security_sample_button(button, pressed, now_ms);
     if (button->debounced_pressed != was_pressed) {
         const char *state = button->debounced_pressed ? "pressed" : "released";
 #ifdef CONFIG_SMARTBELL_SERIAL_APP_COMMANDS
@@ -50,7 +51,7 @@ static void monitor(void *arg)
     (void)arg;
     bell_security_button_t button = {
         .level_since_ms = esp_timer_get_time() / 1000,
-        .pressed = button_available && gpio_get_level(BELL_SECURITY_RESET_GPIO) == 0,
+        .pressed = button_available && gpio_get_level(BELL_SECURITY_RESET_GPIO) == BELL_SECURITY_RESET_ACTIVE_LEVEL,
     };
     TickType_t sample_tick = xTaskGetTickCount();
     for (;;) {
@@ -78,14 +79,15 @@ esp_err_t bell_security_start_monitor(void (*before_restart)(void))
     const gpio_config_t config = {
         .pin_bit_mask = 1ULL << BELL_SECURITY_RESET_GPIO,
         .mode = GPIO_MODE_INPUT,
-        .pull_up_en = GPIO_PULLUP_ENABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .pull_up_en = BELL_SECURITY_RESET_ACTIVE_LEVEL == 0 ? GPIO_PULLUP_ENABLE : GPIO_PULLUP_DISABLE,
+        .pull_down_en = BELL_SECURITY_RESET_ACTIVE_LEVEL == 1 ? GPIO_PULLDOWN_ENABLE : GPIO_PULLDOWN_DISABLE,
         .intr_type = GPIO_INTR_DISABLE,
     };
     esp_err_t error = gpio_config(&config);
     button_available = error == ESP_OK;
     if (button_available) {
-        ESP_LOGI(TAG, "PIN recovery button ready on GPIO%d (LOW = pressed)", BELL_SECURITY_RESET_GPIO);
+        ESP_LOGI(TAG, "PIN recovery button ready on GPIO%d (%s = pressed)", BELL_SECURITY_RESET_GPIO,
+                 BELL_SECURITY_RESET_ACTIVE_LEVEL == 1 ? "HIGH" : "LOW");
     } else {
         ESP_LOGE(TAG, "PIN recovery button unavailable: %s", esp_err_to_name(error));
     }

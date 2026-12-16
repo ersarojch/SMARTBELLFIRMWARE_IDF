@@ -429,28 +429,94 @@ CONFIG_PARTITION_TABLE_MD5=y
 # end of Partition Table
 
 #
-# SmartBell
-#
-# CONFIG_SMARTBELL_BELL_OUTPUT_TEST is not set
-CONFIG_SMARTBELL_SCHEDULER_BENCH=y
-CONFIG_SMARTBELL_SERIAL_APP_COMMANDS=y
-
-#
-# Pin assignments
+# SmartBell Configuration
 #
 
 #
-# Use distinct pins that are available on your ESP32 board
+# Product Information
+#
+CONFIG_SMARTBELL_PRODUCT_NAME="SmartBell"
+CONFIG_SMARTBELL_PRODUCT_MODEL="SB-01"
+CONFIG_SMARTBELL_HARDWARE_REVISION="1.0.0"
+# end of Product Information
+
+#
+# Device Identification
+#
+CONFIG_SMARTBELL_BLE_AUTO_NAMING=y
+CONFIG_SMARTBELL_BLE_NAME_PREFIX="SmartBell"
+CONFIG_SMARTBELL_DEVICE_ID_PREFIX="SB"
+CONFIG_SMARTBELL_BLE_LEGACY_NAME="SmartBell-01"
+# end of Device Identification
+
+#
+# Hardware Configuration
+#
+
+#
+# Use distinct pins that are available on your ESP32 module
 #
 CONFIG_SMARTBELL_LED_GPIO=2
+CONFIG_SMARTBELL_LED_ACTIVE_LEVEL=1
 CONFIG_SMARTBELL_RELAY_GPIO=16
+CONFIG_SMARTBELL_RELAY_ACTIVE_LEVEL=0
+CONFIG_SMARTBELL_PIN_RECOVERY_GPIO=25
+CONFIG_SMARTBELL_PIN_RECOVERY_ACTIVE_LEVEL=0
 CONFIG_SMARTBELL_RTC_SDA_GPIO=21
 CONFIG_SMARTBELL_RTC_SCL_GPIO=22
-CONFIG_SMARTBELL_PIN_RECOVERY_GPIO=4
-# end of Pin assignments
+CONFIG_SMARTBELL_RTC_I2C_100_KHZ=y
+# CONFIG_SMARTBELL_RTC_I2C_400_KHZ is not set
+CONFIG_SMARTBELL_RTC_I2C_CLOCK_HZ=100000
+CONFIG_SMARTBELL_RTC_I2C_TIMEOUT_MS=50
+# end of Hardware Configuration
 
+#
+# BLE Configuration
+#
+
+#
+# Set the advertising name under Device Identification
+#
+
+#
+# MTU 247, JSON limits and TX timeout are fixed for app compatibility
+#
+CONFIG_SMARTBELL_BLE_ADV_INTERVAL_MIN=32
+CONFIG_SMARTBELL_BLE_ADV_INTERVAL_MAX=64
+CONFIG_SMARTBELL_BLE_RX_IDLE_TIMEOUT_MS=30000
+# end of BLE Configuration
+
+#
+# Scheduler Configuration
+#
+
+#
+# Schedule, profile, holiday and ring duration limits are fixed
+#
+CONFIG_SMARTBELL_SCHEDULER_RTC_POLL_MS=250
+# end of Scheduler Configuration
+
+#
+# Security Configuration
+#
+CONFIG_SMARTBELL_FACTORY_PAIRING_PIN="123456"
 CONFIG_SMARTBELL_PIN_RECOVERY_HOLD_MS=10000
-# end of SmartBell
+# end of Security Configuration
+
+#
+# Development Configuration
+#
+CONFIG_SMARTBELL_MODE_DEVELOPMENT=y
+# CONFIG_SMARTBELL_MODE_PRODUCTION is not set
+# CONFIG_SMARTBELL_BELL_OUTPUT_TEST is not set
+CONFIG_SMARTBELL_UART_JSON=y
+CONFIG_SMARTBELL_SCHEDULER_BENCH=y
+CONFIG_SMARTBELL_SERIAL_APP_COMMANDS=y
+CONFIG_SMARTBELL_TASK_STACK_DIAGNOSTICS=y
+# end of Development Configuration
+
+CONFIG_SMARTBELL_SCHEDULER_ENABLED=y
+# end of SmartBell Configuration
 
 #
 # Compiler options

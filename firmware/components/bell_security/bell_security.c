@@ -34,6 +34,7 @@ static _Atomic security_phase_t phase;
 static pthread_mutex_t pin_mutex = PTHREAD_MUTEX_INITIALIZER;
 // Set during startup before any application session or button polling task.
 static bool require_pin_change = true;
+static uint32_t factory_pin;
 static uint32_t active_pin;
 static uint32_t persisted_pending;
 static int64_t restart_at_ms;
@@ -43,6 +44,48 @@ static bool known_read(esp_err_t error)
     return error == ESP_OK || error == ESP_ERR_NVS_NOT_FOUND;
 }
 
+static bool parse_pin(const char *text, uint32_t *pin)
+{
+    if (strlen(text) != 6) {
+        return false;
+    }
+    uint32_t value = 0;
+    for (size_t i = 0; i < 6; ++i) {
+        if (text[i] < '0' || text[i] > '9') {
+            return false;
+        }
+        value = value * 10 + (uint32_t)(text[i] - '0');
+    }
+    *pin = value;
+    return true;
+}
+
+static bool is_factory_pin(uint32_t pin)
+{
+    return pin == factory_pin || pin == BELL_SECURITY_LEGACY_FACTORY_PIN;
+}
+
+static esp_err_t seed_factory_pin(bool staged)
+{
+    const bool use_marker = staged || factory_pin != BELL_SECURITY_LEGACY_FACTORY_PIN;
+    esp_err_t error = ESP_OK;
+    // Record setup before writing a custom PIN so even a new build can resume it safely.
+    if (use_marker && !staged) {
+        error = bell_storage_write_u32(name_space, pending_key, BELL_SECURITY_LEGACY_FACTORY_PIN, NULL);
+    }
+    if (error == ESP_OK && use_marker) {
+        error = bell_storage_write_u8(name_space, required_key, 1);
+    }
+    if (error == ESP_OK) {
+        error = bell_storage_write_u32(name_space, active_key, factory_pin, NULL);
+    }
+    if (error == ESP_OK) {
+        error = use_marker ? bell_storage_erase_key(name_space, pending_key) :
+                             bell_storage_write_u8(name_space, required_key, 1);
+    }
+    return error;
+}
+
 esp_err_t bell_security_init(void)
 {
     if (phase == SECURITY_READY || phase == SECURITY_BOOT_PENDING) {
@@ -50,6 +93,10 @@ esp_err_t bell_security_init(void)
     }
     if (phase != SECURITY_UNINITIALIZED) {
         return ESP_ERR_INVALID_STATE;
+    }
+    if (!parse_pin(BELL_SECURITY_FACTORY_PIN_TEXT, &factory_pin)) {
+        ESP_LOGE(TAG, "Factory pairing PIN must contain exactly six digits");
+        return ESP_ERR_INVALID_ARG;
     }
 
     uint32_t pin = 0;
@@ -68,26 +115,31 @@ esp_err_t bell_security_init(void)
     }
 
     if (pin_result == ESP_ERR_NVS_NOT_FOUND) {
-        if (pending_result == ESP_OK || flag_result == ESP_OK) {
+        bool setup_staged = pending_result == ESP_OK && pending == BELL_SECURITY_LEGACY_FACTORY_PIN &&
+                            (flag_result == ESP_ERR_NVS_NOT_FOUND || flag == 1);
+        if (!setup_staged && (pending_result == ESP_OK || flag_result == ESP_OK)) {
             ESP_LOGE(TAG, "Pairing PIN missing from existing security configuration");
             return ESP_ERR_INVALID_STATE;
         }
-        pin = BELL_SECURITY_DEFAULT_PIN;
-        esp_err_t error = bell_storage_write_u32(name_space, active_key, pin, NULL);
+        esp_err_t error = seed_factory_pin(setup_staged);
         if (error != ESP_OK) {
             ESP_LOGE(TAG, "Initial security configuration could not be committed: %s", esp_err_to_name(error));
             return error;
         }
+        pin = factory_pin;
+        pending = 0;
+        flag = 1;
+        flag_result = ESP_OK;
     }
     active_pin = pin;
-    require_pin_change = pin == BELL_SECURITY_DEFAULT_PIN || flag == 1;
+    require_pin_change = is_factory_pin(pin) || flag == 1;
     if (pending != 0) {
         persisted_pending = pending;
         phase = SECURITY_BOOT_PENDING;
         ESP_LOGI(TAG, "Pending PIN change detected");
         return ESP_OK;
     }
-    if (pin == BELL_SECURITY_DEFAULT_PIN && flag_result == ESP_ERR_NVS_NOT_FOUND) {
+    if (is_factory_pin(pin) && flag_result == ESP_ERR_NVS_NOT_FOUND) {
         esp_err_t error = bell_storage_write_u8(name_space, required_key, 1);
         if (error != ESP_OK) {
             ESP_LOGE(TAG, "Mandatory PIN-change flag could not be committed: %s", esp_err_to_name(error));
@@ -117,8 +169,11 @@ esp_err_t bell_security_apply_pending(esp_err_t (*revoke_bonds)(void))
     ESP_LOGI(TAG, "Previous bonds cleared");
 
     uint32_t pin = persisted_pending == PENDING_ZERO_PASSKEY ? 0 : persisted_pending;
-    // The pending PIN's purpose is unambiguous, including after interrupted Arduino staging.
-    bool required = pin == BELL_SECURITY_DEFAULT_PIN;
+    // The original factory value marks recovery even when a different build completes it.
+    if (persisted_pending == BELL_SECURITY_LEGACY_FACTORY_PIN) {
+        pin = factory_pin;
+    }
+    bool required = is_factory_pin(pin);
     error = bell_storage_write_u32(name_space, active_key, pin, NULL);
     if (error != ESP_OK) {
         ESP_LOGE(TAG, "Could not persist the active PIN: %s", esp_err_to_name(error));
@@ -165,22 +220,6 @@ esp_err_t bell_security_get_passkey(uint32_t *passkey)
     return ESP_OK;
 }
 
-static bool parse_pin(const char *text, uint32_t *pin)
-{
-    if (strlen(text) != 6) {
-        return false;
-    }
-    uint32_t value = 0;
-    for (size_t i = 0; i < 6; ++i) {
-        if (text[i] < '0' || text[i] > '9') {
-            return false;
-        }
-        value = value * 10 + (uint32_t)(text[i] - '0');
-    }
-    *pin = value;
-    return true;
-}
-
 static esp_err_t store_pending_pin(uint32_t pin)
 {
     bell_storage_stage_t stage;
@@ -217,7 +256,7 @@ static const char *stage_pin_change_locked(const char *current, const char *requ
     if (new_pin == active_pin) {
         return "New PIN must differ";
     }
-    if (new_pin == BELL_SECURITY_DEFAULT_PIN) {
+    if (is_factory_pin(new_pin)) {
         return "Choose a non-default PIN";
     }
     esp_err_t error = store_pending_pin(new_pin);
@@ -288,7 +327,8 @@ esp_err_t bell_security_stage_recovery(int64_t now_ms)
     if (pthread_mutex_lock(&pin_mutex) != 0) {
         return ESP_FAIL;
     }
-    esp_err_t error = phase == SECURITY_READY ? store_pending_pin(BELL_SECURITY_DEFAULT_PIN) : ESP_ERR_INVALID_STATE;
+    esp_err_t error = phase == SECURITY_READY ? store_pending_pin(BELL_SECURITY_LEGACY_FACTORY_PIN) :
+                                               ESP_ERR_INVALID_STATE;
     if (error == ESP_OK) {
         ESP_LOGI(TAG, "Physical hold accepted; default PIN recovery staged");
         schedule_restart(now_ms, BELL_SECURITY_RECOVERY_RESTART_MS);

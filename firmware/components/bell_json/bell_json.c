@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "bell_config.h"
+#include "bell_utf8.h"
 
 enum { JSON_FRACTIONAL_TOKEN = 1 << 16 };
 static pthread_mutex_t parser_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -19,35 +20,6 @@ static bool is_hex(char byte)
     return is_digit(byte) || (byte >= 'a' && byte <= 'f') || (byte >= 'A' && byte <= 'F');
 }
 
-static size_t utf8_length(const char *text, size_t remaining)
-{
-    unsigned char first = text[0];
-    size_t count;
-    if (first >= 0xc2 && first <= 0xdf) {
-        count = 2;
-    } else if (first >= 0xe0 && first <= 0xef) {
-        count = 3;
-    } else if (first >= 0xf0 && first <= 0xf4) {
-        count = 4;
-    } else {
-        return 0;
-    }
-    if (remaining < count) {
-        return 0;
-    }
-    unsigned char second = text[1];
-    if ((first == 0xe0 && second < 0xa0) || (first == 0xed && second >= 0xa0) ||
-        (first == 0xf0 && second < 0x90) || (first == 0xf4 && second >= 0x90)) {
-        return 0;
-    }
-    for (size_t i = 1; i < count; ++i) {
-        if (((unsigned char)text[i] & 0xc0) != 0x80) {
-            return 0;
-        }
-    }
-    return count;
-}
-
 static const char *after_string(const char *pos, const char *end)
 {
     while (++pos < end) {
@@ -59,7 +31,7 @@ static const char *after_string(const char *pos, const char *end)
             return NULL;
         }
         if (byte >= 0x80) {
-            size_t count = utf8_length(pos, end - pos);
+            size_t count = bell_utf8_sequence_length(pos, end - pos);
             if (count == 0) {
                 return NULL;
             }

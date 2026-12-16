@@ -1,6 +1,6 @@
 #include "sdkconfig.h"
 
-#ifdef CONFIG_SMARTBELL_SCHEDULER_BENCH
+#ifdef CONFIG_SMARTBELL_SCHEDULER_ENABLED
 
 #include "bell_scheduler.h"
 
@@ -350,7 +350,9 @@ static void service_scheduler(void)
 static void scheduler_task(void *arg)
 {
     (void)arg;
+#ifdef CONFIG_SMARTBELL_TASK_STACK_DIAGNOSTICS
     int64_t next_stack_report_us = 0;
+#endif
     TickType_t wake = xTaskGetTickCount();
     for (;;) {
         if (!bell_scheduler_is_running()) {
@@ -359,11 +361,13 @@ static void scheduler_task(void *arg)
             continue;
         }
         service_scheduler();
+#ifdef CONFIG_SMARTBELL_TASK_STACK_DIAGNOSTICS
         int64_t now_us = esp_timer_get_time();
         if (now_us >= next_stack_report_us) {
             ESP_LOGI(TAG, "Task minimum free stack: %u bytes", (unsigned)uxTaskGetStackHighWaterMark(NULL));
             next_stack_report_us = now_us + (int64_t)BELL_SCHEDULER_STACK_REPORT_MS * 1000;
         }
+#endif
         if (xTaskDelayUntil(&wake, pdMS_TO_TICKS(BELL_SCHEDULER_TICK_MS)) == pdFALSE) {
             // Rebase after an overrun so repeated late samples cannot spin.
             vTaskDelay(1);
