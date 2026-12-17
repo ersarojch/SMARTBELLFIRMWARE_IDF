@@ -23,6 +23,14 @@ menu "SmartBell Configuration"
                 Shared board revision label, up to 32 UTF-8 bytes.
                 Leave empty when the revision has not been assigned.
 
+        config SMARTBELL_FIRMWARE_VERSION
+            string "Firmware version" if !APP_PROJECT_VER_FROM_CONFIG
+            default "M16"
+            help
+                Version embedded in both Development and Production images.
+                Use 1 to 31 characters: letters, digits, dot, hyphen,
+                underscore or plus. Examples: 1.0.0, 1.2.3-rc.1, M16.
+
     endmenu
 
     menu "Device Identification"
@@ -249,6 +257,9 @@ menu "SmartBell Configuration"
                 help
                     Use automatic scheduling and authenticated BLE. Excludes
                     UART command receivers and Development diagnostics.
+                    The ESP-IDF serial console and ROM flashing stay available.
+                    Use the Production SDK defaults for Warning-level SDK and
+                    bootloader logging.
         endchoice
 
         if SMARTBELL_MODE_DEVELOPMENT

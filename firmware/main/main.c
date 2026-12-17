@@ -103,6 +103,7 @@ static void report_rtc_at_startup(void)
         return;
     }
 
+#ifdef CONFIG_SMARTBELL_MODE_DEVELOPMENT
     ESP_LOGI("RTC", "DS3231 detected at address 0x%02X", RTC_I2C_ADDRESS);
     ESP_LOGI("RTC", "Initialization successful");
     rtc_datetime_t time;
@@ -116,6 +117,7 @@ static void report_rtc_at_startup(void)
     } else {
         ESP_LOGW("RTC", "I2C transaction failed: %s", esp_err_to_name(error));
     }
+#endif
 }
 
 void app_main(void)
@@ -197,10 +199,13 @@ void app_main(void)
     if (error == ESP_OK) {
         error = bell_ble_start();
     }
+#ifdef CONFIG_SMARTBELL_MODE_DEVELOPMENT
+    if (error == ESP_OK) {
+        ESP_LOGI("SMARTBELL", "Free heap after BLE setup: %" PRIu32 " bytes", esp_get_free_heap_size());
+    }
+#endif
     if (error != ESP_OK) {
         ESP_LOGW("SMARTBELL", "BLE unavailable: %s", esp_err_to_name(error));
-    } else {
-        ESP_LOGI("SMARTBELL", "Free heap after BLE setup: %" PRIu32 " bytes", esp_get_free_heap_size());
     }
 #else
     (void)identity_error;

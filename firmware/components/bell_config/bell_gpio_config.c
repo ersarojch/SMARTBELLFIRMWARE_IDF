@@ -3,6 +3,10 @@
 #include "soc/soc_caps.h"
 #include "soc/uart_pins.h"
 
+#ifdef SMARTBELL_INVALID_FIRMWARE_VERSION
+#error "Set SmartBell Firmware version in menuconfig to 1-31 letters, digits, dots, hyphens, underscores or plus signs"
+#endif
+
 #define GPIO_BIT(pin) (1ULL << (pin))
 #define OUTPUT_PINS (GPIO_BIT(BELL_LED_GPIO) | GPIO_BIT(BELL_RELAY_GPIO) | \
                      GPIO_BIT(RTC_SDA_PIN) | GPIO_BIT(RTC_SCL_PIN))
@@ -71,6 +75,21 @@ _Static_assert((SMARTBELL_PINS & (GPIO_BIT(CONSOLE_TX_PIN) | GPIO_BIT(CONSOLE_RX
      !defined(CONFIG_BT_GATTS_ENABLE) || !defined(CONFIG_BT_BLE_SMP_ENABLE) || \
      !defined(CONFIG_BT_BLE_SMP_BOND_NVS_FLASH) || !defined(CONFIG_BT_BLE_42_ADV_EN))
 #error "SmartBell Production requires BLE-only Bluedroid, GATT server, advertising and bonded security"
+#endif
+
+#if defined(CONFIG_SMARTBELL_MODE_PRODUCTION) && \
+    (defined(CONFIG_SMARTBELL_MODE_DEVELOPMENT) || defined(CONFIG_SMARTBELL_UART_JSON) || \
+     defined(CONFIG_SMARTBELL_BELL_OUTPUT_TEST) || defined(CONFIG_SMARTBELL_SCHEDULER_BENCH) || \
+     defined(CONFIG_SMARTBELL_SERIAL_APP_COMMANDS) || defined(CONFIG_SMARTBELL_TASK_STACK_DIAGNOSTICS))
+#error "SmartBell Production excludes Development UART and diagnostics"
+#endif
+
+#if (defined(CONFIG_BT_BLUEDROID_ENABLED) && !defined(CONFIG_BT_STACK_NO_LOG)) || defined(CONFIG_BT_HCI_LOG_DEBUG_EN)
+#error "Disable Bluedroid traces and HCI logging to protect pairing credentials"
+#endif
+
+#ifdef CONFIG_ESP_COREDUMP_ENABLE_TO_UART
+#error "Disable UART core dumps to keep private memory off the console"
 #endif
 
 void bell_config_report_strapping_pins(void)

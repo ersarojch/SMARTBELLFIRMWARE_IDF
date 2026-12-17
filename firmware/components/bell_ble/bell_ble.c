@@ -881,19 +881,21 @@ esp_err_t bell_ble_init(void)
     }
     rx_queue = xQueueCreateStatic(BELL_BLE_QUEUE_DEPTH, sizeof(rx_item_t), queue_data, &queue_buffer);
     esp_err_t error = rx_queue != NULL ? initialize_stack(name) : ESP_ERR_NO_MEM;
+    const char *failure_step = "Bluedroid initialization";
+    if (error == ESP_OK &&
+        xTaskCreateStatic(worker, "bell_ble", BELL_BLE_WORKER_STACK_BYTES, NULL, WORKER_PRIORITY,
+                          worker_stack, &worker_task) == NULL) {
+        failure_step = "BLE worker creation";
+        error = ESP_ERR_NO_MEM;
+    }
     if (error != ESP_OK) {
-        setup_failure("Bluedroid initialization", error);
+        setup_failure(failure_step, error);
         // No advertising has been requested yet. Release any synchronously initialized layers.
         if (esp_bluedroid_get_status() == ESP_BLUEDROID_STATUS_ENABLED) esp_bluedroid_disable();
         if (esp_bluedroid_get_status() == ESP_BLUEDROID_STATUS_INITIALIZED) esp_bluedroid_deinit();
         if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_ENABLED) esp_bt_controller_disable();
         if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_INITED) esp_bt_controller_deinit();
         return error;
-    }
-    if (xTaskCreateStatic(worker, "bell_ble", BELL_BLE_WORKER_STACK_BYTES, NULL, WORKER_PRIORITY,
-                          worker_stack, &worker_task) == NULL) {
-        setup_failure("BLE worker creation", ESP_ERR_NO_MEM);
-        return ESP_ERR_NO_MEM;
     }
     portENTER_CRITICAL(&state_lock);
     initialized = true;

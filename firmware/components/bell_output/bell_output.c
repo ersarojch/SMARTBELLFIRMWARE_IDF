@@ -41,6 +41,10 @@ static esp_err_t stop_locked(void)
 {
     esp_err_t error = set_outputs(false);
     if (error != ESP_OK) {
+        // Retry once, including when the one-shot has already expired.
+        error = set_outputs(false);
+    }
+    if (error != ESP_OK) {
         return error;
     }
     ringing = false;

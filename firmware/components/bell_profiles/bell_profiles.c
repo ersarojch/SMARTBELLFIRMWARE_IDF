@@ -255,8 +255,17 @@ esp_err_t bell_profiles_load(void)
         return ESP_ERR_INVALID_STATE;
     }
     loaded = false;
-    esp_err_t error = bell_storage_read_string(storage_namespace, profile_key, payload, BELL_PROFILE_JSON_MAX_BYTES + 1);
-    if (error == ESP_ERR_NVS_NOT_FOUND) {
+    bool exists;
+    esp_err_t error = bell_storage_key_exists(storage_namespace, profile_key, &exists);
+    if (error == ESP_OK && exists) {
+        error = bell_storage_read_string(storage_namespace, profile_key, payload, BELL_PROFILE_JSON_MAX_BYTES + 1);
+        if (error == ESP_ERR_NVS_NOT_FOUND) {
+            // NVS can invalidate an indexed value after reading its payload CRC.
+            write_blocked = true;
+            error = ESP_ERR_INVALID_RESPONSE;
+        }
+    }
+    if (error == ESP_OK && !exists) {
         candidate = (profile_list_t){.active_id = BELL_DEFAULT_PROFILE_ID, .count = 1,
                                      .items = {{.id = BELL_DEFAULT_PROFILE_ID, .name = "Default", .enabled = true}}};
         const char *reason = save_candidate();

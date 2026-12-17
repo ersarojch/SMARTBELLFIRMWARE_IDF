@@ -86,10 +86,15 @@ static esp_err_t load_list(void)
 {
     candidate.count = 0;
     list_exists = false;
-    esp_err_t error = bell_storage_read_string(storage_namespace, schedule_key, payload,
-                                               BELL_SCHEDULE_JSON_MAX_BYTES + 1);
+    bool exists;
+    esp_err_t error = bell_storage_key_exists(storage_namespace, schedule_key, &exists);
+    if (error != ESP_OK || !exists) {
+        return error;
+    }
+    error = bell_storage_read_string(storage_namespace, schedule_key, payload, BELL_SCHEDULE_JSON_MAX_BYTES + 1);
     if (error == ESP_ERR_NVS_NOT_FOUND) {
-        return ESP_OK;
+        write_blocked = true;
+        return ESP_ERR_INVALID_RESPONSE;
     }
     if (error != ESP_OK) {
         return error;
