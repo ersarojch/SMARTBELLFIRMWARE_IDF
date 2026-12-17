@@ -21,6 +21,9 @@ esp_err_t bell_storage_read_string(const char *name_space, const char *key, char
 /** Check for a key of any NVS type without creating a namespace or reading its value. */
 esp_err_t bell_storage_key_exists(const char *name_space, const char *key, bool *exists);
 
+/** Preflight capacity for an NVS string, including its terminating NUL. A write can still fail. */
+esp_err_t bell_storage_check_string_capacity(size_t bytes);
+
 /** Replace one string and commit it. The optional stage reports where a failure occurred. */
 esp_err_t bell_storage_write_string(const char *name_space, const char *key, const char *value,
                                     bell_storage_stage_t *stage);

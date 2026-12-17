@@ -113,6 +113,23 @@ esp_err_t bell_storage_write_string(const char *name_space, const char *key, con
     return error;
 }
 
+esp_err_t bell_storage_check_string_capacity(size_t bytes)
+{
+    if (bytes == 0 || bytes > 4000) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    if (pthread_mutex_lock(&storage_mutex) != 0) {
+        return ESP_FAIL;
+    }
+    nvs_stats_t stats;
+    esp_err_t error = initialized ? nvs_get_stats(NULL, &stats) : ESP_ERR_NVS_NOT_INITIALIZED;
+    pthread_mutex_unlock(&storage_mutex);
+    if (error == ESP_OK && stats.available_entries < 1 + (bytes + 31) / 32) {
+        return ESP_ERR_NVS_NOT_ENOUGH_SPACE;
+    }
+    return error;
+}
+
 static esp_err_t read_number(const char *name_space, const char *key, nvs_type_t type, void *value)
 {
     if (name_space == NULL || key == NULL || value == NULL) {

@@ -15,6 +15,10 @@
 #include "rtc_driver.h"
 #include "sdkconfig.h"
 
+#ifdef CONFIG_SMARTBELL_PROFILE_SCHEDULING
+#include "profile_scheduler_commands.h"
+#endif
+
 #ifdef CONFIG_SMARTBELL_SCHEDULER_ENABLED
 #include "bell_scheduler.h"
 #endif
@@ -30,6 +34,9 @@ typedef struct {
     int32_t profile_id;
     size_t count;
     cJSON *records;
+#ifdef CONFIG_SMARTBELL_PROFILE_SCHEDULING
+    cJSON *fields;
+#endif
     const char *record_key;
     bool security_status;
     bool pin_change_required;
@@ -73,6 +80,11 @@ static esp_err_t print_reply(const command_reply_t *reply, char *response, size_
     } else if (reply->id > 0) {
         message.next = &id;
     }
+#ifdef CONFIG_SMARTBELL_PROFILE_SCHEDULING
+    if (reply->fields != NULL) {
+        cmd.next = reply->fields->child;
+    }
+#endif
 
     if (!cJSON_PrintPreallocated(&object, response, (int)capacity, false)) {
         if (ble) {
@@ -374,6 +386,13 @@ static bool handle_profile_command(const cJSON *request, command_reply_t *reply)
         result = bell_profiles_delete(id);
         break;
     default:
+#ifdef CONFIG_SMARTBELL_PROFILE_SCHEDULING
+        if (bell_scheduler_refresh_profile() != ESP_OK) {
+            reply->id = id;
+            reply->message = "Scheduler unavailable";
+            return true;
+        }
+#endif
         result = bell_profiles_set_active(id);
         break;
     }
@@ -504,6 +523,16 @@ static bool dispatch(const cJSON *request, command_reply_t *reply)
                strcmp(reply->cmd, "DELETE_SCHEDULE") == 0) {
         modify_schedule(request, reply);
     } else if (!handle_profile_command(request, reply) && !handle_holiday_command(request, reply)) {
+#ifdef CONFIG_SMARTBELL_PROFILE_SCHEDULING
+        profile_scheduler_reply_t profile = {0};
+        if (handle_profile_scheduler_command(reply->cmd, request, &profile)) {
+            reply->message = profile.message;
+            reply->success = profile.success;
+            reply->id = profile.id;
+            reply->fields = profile.fields;
+            return true;
+        }
+#endif
         reply->message = "Unknown command";
         return false;
     }
@@ -597,6 +626,9 @@ esp_err_t bell_commands_process(const char *request, size_t request_length,
     }
     esp_err_t result = print_reply(&reply, response, response_capacity, response_length, ble);
     cJSON_Delete(reply.records);
+#ifdef CONFIG_SMARTBELL_PROFILE_SCHEDULING
+    cJSON_Delete(reply.fields);
+#endif
     cJSON_Delete(root);
     return result;
 }

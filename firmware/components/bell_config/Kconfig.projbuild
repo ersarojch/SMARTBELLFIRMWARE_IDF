@@ -33,6 +33,36 @@ menu "SmartBell Configuration"
 
     endmenu
 
+    menu "Profile Scheduling"
+        depends on SMARTBELL_SCHEDULER_ENABLED
+
+        config SMARTBELL_PROFILE_SCHEDULING
+            bool "Enable automatic profile scheduling"
+            default y
+            help
+                Select an existing profile during a local RTC date and time period.
+                Disabling this feature leaves stored periods in flash and uses
+                the saved manual profile selection.
+
+        config SMARTBELL_PROFILE_SCHEDULE_LIMIT
+            int "Maximum profile activation records"
+            depends on SMARTBELL_PROFILE_SCHEDULING
+            range 1 32
+            default 32
+            help
+                Limit new activation records. A lower limit preserves and still
+                evaluates existing records until they are explicitly removed.
+
+        config SMARTBELL_PROFILE_SCHEDULE_LOGS
+            bool "Log profile scheduler transitions"
+            depends on SMARTBELL_PROFILE_SCHEDULING && SMARTBELL_MODE_DEVELOPMENT
+            default y
+            help
+                Log loads, transitions and rejected overlaps. Disable app-only
+                serial output to see these diagnostics.
+
+    endmenu
+
     menu "Device Identification"
 
         config SMARTBELL_BLE_AUTO_NAMING

@@ -6,6 +6,7 @@
 #include "bell_holidays.h"
 #include "bell_identity.h"
 #include "bell_output.h"
+#include "bell_profile_scheduler.h"
 #include "bell_profiles.h"
 #include "bell_schedule.h"
 #include "bell_storage.h"
@@ -161,6 +162,10 @@ void app_main(void)
     if (bell_storage_init() == ESP_OK) {
         if (bell_profiles_load() == ESP_OK) {
             bell_schedule_load();
+#ifdef CONFIG_SMARTBELL_PROFILE_SCHEDULING
+            bell_profile_scheduler_load();
+            bell_scheduler_refresh_profile();
+#endif
         }
         bell_holidays_load();
     }

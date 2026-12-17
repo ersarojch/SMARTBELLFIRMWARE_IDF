@@ -12,6 +12,7 @@
 #include "bell_config.h"
 #include "bell_holidays.h"
 #include "bell_output.h"
+#include "bell_profile_scheduler.h"
 #include "bell_profiles_integration.h"
 #include "bell_schedule.h"
 #include "esp_log.h"
@@ -329,7 +330,22 @@ static void service_scheduler(void)
     }
     if (running && changes_in_progress == 0 && requested_revision == revision) {
         report_rtc_result(error);
-        if (error == ESP_OK && refresh_snapshot()) {
+        bool profile_ready = true;
+#ifdef CONFIG_SMARTBELL_PROFILE_SCHEDULING
+        int32_t previous_profile = snapshot.active_profile_id;
+        profile_ready = bell_profile_scheduler_sample(error == ESP_OK ? &time : NULL);
+#endif
+        if (error == ESP_OK && profile_ready && refresh_snapshot()) {
+#ifdef CONFIG_SMARTBELL_PROFILE_SCHEDULING
+            if (previous_profile != snapshot.active_profile_id) {
+                discard_pending();
+                stop_automatic_output();
+                uint32_t minute = minute_key(wall_seconds(&time));
+                if (time.second != 0 || minute <= minute_key(clock_second)) {
+                    skip_minute_all = minute;
+                }
+            }
+#endif
             uint32_t date = date_key(&time);
             bell_holidays_eligibility_t status = bell_holidays_check_date(date);
             report_holiday_status(status);
@@ -378,6 +394,10 @@ static void scheduler_task(void *arg)
 
 static void profile_edit_finished(bell_profiles_change_t change)
 {
+    if (change == BELL_PROFILES_SELECTION_CHANGED) {
+        bell_scheduler_end_edit(BELL_SCHEDULER_PROFILE_PERIOD_EDIT, 0);
+        return;
+    }
     bell_scheduler_end_edit(change == BELL_PROFILES_UNCHANGED ? BELL_SCHEDULE_EDIT_FAILED :
                             BELL_SCHEDULER_TIMETABLE_CHANGED, 0);
 }
@@ -504,12 +524,19 @@ esp_err_t bell_scheduler_begin_edit(void)
     return ESP_OK;
 }
 
-void bell_scheduler_end_edit(bell_scheduler_edit_t edit, int32_t id)
+static bool finish_edit(bell_scheduler_edit_t edit, int32_t id)
 {
     if (!lock_scheduler()) {
-        return;
+        return false;
     }
+    bool applied = true;
     bool sample_clock = running && edit != BELL_SCHEDULE_EDIT_FAILED;
+#ifdef CONFIG_SMARTBELL_PROFILE_SCHEDULING
+    bool sample_profile = edit == BELL_SCHEDULER_PROFILE_PERIOD_EDIT ||
+                          edit == BELL_SCHEDULER_PROFILE_REFRESH || edit == BELL_SCHEDULER_TIMETABLE_CHANGED;
+    uint32_t sample_revision = sample_profile ? ++revision : revision;
+    sample_clock |= sample_profile;
+#endif
     occurrence_t *entry = id > 0 ? find_occurrence(id, false) : NULL;
     if (edit == BELL_SCHEDULE_EDIT_DELETED || edit == BELL_SCHEDULE_EDIT_CLEARED ||
         edit == BELL_SCHEDULER_TIMETABLE_CHANGED) {
@@ -529,8 +556,27 @@ void bell_scheduler_end_edit(bell_scheduler_edit_t edit, int32_t id)
     esp_err_t error = sample_clock ? rtc_driver_get_time(&time) : ESP_OK;
 
     if (!lock_scheduler()) {
-        return;
+        return false;
     }
+#ifdef CONFIG_SMARTBELL_PROFILE_SCHEDULING
+    if (sample_profile) {
+        if (changes_in_progress == 1 && sample_revision == revision) {
+            bool ready = bell_profile_scheduler_sample(error == ESP_OK ? &time : NULL);
+            if (!ready || (error == ESP_OK && snapshot.active_profile_id > 0 &&
+                           !bell_profiles_is_active_and_enabled(snapshot.active_profile_id))) {
+                discard_pending();
+                stop_automatic_output();
+                if (error == ESP_OK && edit == BELL_SCHEDULER_PROFILE_PERIOD_EDIT) {
+                    skip_minute_all = minute_key(wall_seconds(&time));
+                }
+            }
+        } else {
+            // Let the next tick resolve the profile if this command's RTC sample became stale.
+            next_rtc_poll_us = 0;
+            applied = false;
+        }
+    }
+#endif
     if (sample_clock && running) {
         report_rtc_result(error);
         if (error != ESP_OK) {
@@ -540,13 +586,31 @@ void bell_scheduler_end_edit(bell_scheduler_edit_t edit, int32_t id)
             if (entry != NULL) {
                 entry->skip_minute = minute_key(wall_seconds(&time));
             }
-        } else {
+        } else if (edit == BELL_SCHEDULE_EDIT_DELETED || edit == BELL_SCHEDULE_EDIT_CLEARED ||
+                   edit == BELL_SCHEDULER_TIMETABLE_CHANGED) {
             skip_minute_all = minute_key(wall_seconds(&time));
         }
     }
     --changes_in_progress;
     pthread_mutex_unlock(&scheduler_mutex);
+    return applied;
 }
+
+void bell_scheduler_end_edit(bell_scheduler_edit_t edit, int32_t id)
+{
+    finish_edit(edit, id);
+}
+
+#ifdef CONFIG_SMARTBELL_PROFILE_SCHEDULING
+esp_err_t bell_scheduler_refresh_profile(void)
+{
+    esp_err_t error = bell_scheduler_begin_edit();
+    if (error != ESP_OK) {
+        return error;
+    }
+    return finish_edit(BELL_SCHEDULER_PROFILE_REFRESH, 0) ? ESP_OK : ESP_ERR_INVALID_STATE;
+}
+#endif
 
 esp_err_t bell_scheduler_set_time(const rtc_datetime_t *time)
 {
@@ -556,6 +620,9 @@ esp_err_t bell_scheduler_set_time(const rtc_datetime_t *time)
     }
     error = rtc_driver_set_time(time);
     bool sample_clock = error == ESP_OK && bell_scheduler_is_running();
+#ifdef CONFIG_SMARTBELL_PROFILE_SCHEDULING
+    sample_clock = error == ESP_OK;
+#endif
     rtc_datetime_t actual;
     esp_err_t read_error = sample_clock ? rtc_driver_get_time(&actual) : ESP_OK;
     int64_t sample_us = esp_timer_get_time();
@@ -566,6 +633,20 @@ esp_err_t bell_scheduler_set_time(const rtc_datetime_t *time)
     if (error != ESP_ERR_INVALID_ARG) {
         invalidate_clock();
     }
+#ifdef CONFIG_SMARTBELL_PROFILE_SCHEDULING
+    if (error != ESP_ERR_INVALID_ARG) {
+        ++revision;
+        if (changes_in_progress == 1) {
+            bell_profile_scheduler_sample(sample_clock && read_error == ESP_OK ? &actual : NULL);
+            if (sample_clock && read_error == ESP_OK && snapshot.active_profile_id > 0 &&
+                !bell_profiles_is_active_and_enabled(snapshot.active_profile_id)) {
+                stop_automatic_output();
+            }
+        } else {
+            next_rtc_poll_us = 0;
+        }
+    }
+#endif
     if (sample_clock && running) {
         report_rtc_result(read_error);
         if (read_error == ESP_OK) {

@@ -209,8 +209,32 @@ static bell_schedule_result_t stage_change(schedule_operation_t operation, int32
     if (adding && candidate.count == BELL_MAX_SCHEDULES) {
         return (bell_schedule_result_t){.error = "Maximum 20 schedules reached"};
     }
+#ifdef CONFIG_SMARTBELL_PROFILE_SCHEDULING
+    const cJSON *profile_field, *expected;
+    if (!bell_json_find_field(fields, "profile_id", &profile_field) ||
+        !bell_json_find_field(fields, "expected_profile_id", &expected)) {
+        return (bell_schedule_result_t){.error = "Invalid JSON command", .include_id = true};
+    }
+    bool scoped = bell_profiles_uses_explicit_schedule_scope_locked();
+    if (adding && scoped && (profile_field == NULL || cJSON_IsNull(profile_field))) {
+        return (bell_schedule_result_t){.error = "profile_id is required when profile activation periods are configured",
+                                        .include_id = true};
+    }
+#endif
     bell_schedule_t item = adding ? new_schedule(bell_profiles_active_id_locked()) : candidate.items[index];
     const char *error = schedule_apply_fields(fields, &item, adding);
+#ifdef CONFIG_SMARTBELL_PROFILE_SCHEDULING
+    if (error == NULL && !adding) {
+        int32_t owner = candidate.items[index].profile_id;
+        if (expected != NULL && (!bell_json_is_int(expected) || expected->valueint <= 0)) {
+            error = "expected_profile_id must be a positive integer";
+        } else if (expected != NULL && expected->valueint != owner) {
+            error = "Schedule no longer belongs to expected_profile_id";
+        } else if (scoped && item.profile_id != owner && expected == NULL) {
+            error = "Moving a schedule requires expected_profile_id when profile activation periods are configured";
+        }
+    }
+#endif
     if (error == NULL && item.id != id) {
         error = "id must be a positive integer";
     }

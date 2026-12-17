@@ -10,7 +10,7 @@
 #include "nvs.h"
 
 typedef struct {
-    int32_t active_id;
+    int32_t default_id;
     size_t count;
     bell_profile_t items[BELL_MAX_PROFILES];
 } profile_list_t;
@@ -20,6 +20,7 @@ typedef enum {
     PROFILE_UPDATE,
     PROFILE_DELETE,
     PROFILE_ACTIVATE,
+    PROFILE_SET_DEFAULT,
 } profile_operation_t;
 
 typedef struct {
@@ -40,6 +41,12 @@ static bool write_blocked;
 static char payload[BELL_PROFILE_JSON_MAX_BYTES + 1 + 5];
 static bell_profile_schedule_count_t count_schedules;
 static edit_observer_t edit_observer;
+#ifdef CONFIG_SMARTBELL_PROFILE_SCHEDULING
+static int32_t scheduled_profile_id;
+static bool activation_storage_ready;
+static bool explicit_schedule_scope;
+static bool (*activation_references)(int32_t id);
+#endif
 
 bool bell_timetable_lock(void)
 {
@@ -63,8 +70,43 @@ static int find_profile(const profile_list_t *list, int32_t id)
 
 int32_t bell_profiles_active_id_locked(void)
 {
-    return loaded ? live.active_id : 0;
+#ifdef CONFIG_SMARTBELL_PROFILE_SCHEDULING
+    if (loaded && scheduled_profile_id > 0) {
+        return scheduled_profile_id;
+    }
+#endif
+    return loaded ? live.default_id : 0;
 }
+
+#ifdef CONFIG_SMARTBELL_PROFILE_SCHEDULING
+const bell_profile_t *bell_profiles_find_locked(int32_t id)
+{
+    int index = loaded ? find_profile(&live, id) : -1;
+    return index < 0 ? NULL : &live.items[index];
+}
+
+int32_t bell_profiles_default_id_locked(void)
+{
+    return loaded ? live.default_id : 0;
+}
+
+bool bell_profiles_uses_explicit_schedule_scope_locked(void)
+{
+    return explicit_schedule_scope;
+}
+
+void bell_profiles_register_activation_references_locked(bool (*contains)(int32_t id))
+{
+    activation_references = contains;
+}
+
+void bell_profiles_publish_selection_locked(int32_t scheduled_id, bool storage_ready, bool has_periods)
+{
+    scheduled_profile_id = scheduled_id;
+    activation_storage_ready = storage_ready;
+    explicit_schedule_scope = has_periods || !storage_ready;
+}
+#endif
 
 bool bell_profiles_has_id_locked(int32_t id)
 {
@@ -178,7 +220,7 @@ static const char *save_candidate(void)
 {
     cJSON *root = cJSON_CreateObject();
     cJSON *array = NULL;
-    if (root != NULL && cJSON_AddNumberToObject(root, "active_profile_id", candidate.active_id)) {
+    if (root != NULL && cJSON_AddNumberToObject(root, "active_profile_id", candidate.default_id)) {
         array = cJSON_AddArrayToObject(root, "profiles");
     }
     bool complete = array != NULL;
@@ -217,7 +259,7 @@ static const char *parse_candidate(const cJSON *root)
         return "Invalid profiles object or active profile ID";
     }
     candidate.count = 0;
-    candidate.active_id = active->valueint;
+    candidate.default_id = active->valueint;
     const cJSON *item;
     cJSON_ArrayForEach(item, array) {
         if (candidate.count == BELL_MAX_PROFILES) {
@@ -238,7 +280,7 @@ static const char *parse_candidate(const cJSON *root)
         }
         candidate.items[candidate.count++] = profile;
     }
-    int index = find_profile(&candidate, candidate.active_id);
+    int index = find_profile(&candidate, candidate.default_id);
     if (index < 0 || !candidate.items[index].enabled || find_profile(&candidate, BELL_DEFAULT_PROFILE_ID) < 0) {
         return "Missing Default or missing/disabled active profile";
     }
@@ -266,7 +308,7 @@ esp_err_t bell_profiles_load(void)
         }
     }
     if (error == ESP_OK && !exists) {
-        candidate = (profile_list_t){.active_id = BELL_DEFAULT_PROFILE_ID, .count = 1,
+        candidate = (profile_list_t){.default_id = BELL_DEFAULT_PROFILE_ID, .count = 1,
                                      .items = {{.id = BELL_DEFAULT_PROFILE_ID, .name = "Default", .enabled = true}}};
         const char *reason = save_candidate();
         error = reason == NULL ? ESP_OK : ESP_FAIL;
@@ -285,7 +327,7 @@ esp_err_t bell_profiles_load(void)
     if (error == ESP_OK) {
         live = candidate;
         loaded = true;
-        ESP_LOGI(TAG, "Loaded %u profiles, active profile %" PRId32, (unsigned)live.count, live.active_id);
+        ESP_LOGI(TAG, "Loaded %u profiles, saved profile %" PRId32, (unsigned)live.count, live.default_id);
     } else {
         ESP_LOGE(TAG, "Profile load failed: %s", esp_err_to_name(error));
     }
@@ -321,8 +363,10 @@ static bell_profiles_result_t stage_change(profile_operation_t operation, int32_
     bell_profile_t *profile = &candidate.items[index];
     if (operation == PROFILE_UPDATE) {
         const char *error = apply_fields(fields, profile, false);
-        if (error == NULL && id == live.active_id && !profile->enabled) {
+        if (error == NULL && id == bell_profiles_active_id_locked() && !profile->enabled) {
             error = "Cannot disable the active profile";
+        } else if (error == NULL && id == live.default_id && !profile->enabled) {
+            error = "Cannot disable the default profile";
         }
         if (error != NULL) {
             return (bell_profiles_result_t){.error = error, .include_id = true};
@@ -330,17 +374,35 @@ static bell_profiles_result_t stage_change(profile_operation_t operation, int32_
         const bell_profile_t *original = &live.items[index];
         *changed = profile->enabled != original->enabled || strcmp(profile->name, original->name) != 0 ||
                    strcmp(profile->description, original->description) != 0;
-    } else if (operation == PROFILE_ACTIVATE) {
+    } else if (operation == PROFILE_ACTIVATE || operation == PROFILE_SET_DEFAULT) {
+#ifdef CONFIG_SMARTBELL_PROFILE_SCHEDULING
+        if (operation == PROFILE_ACTIVATE && scheduled_profile_id > 0) {
+            return (bell_profiles_result_t){.error = "A profile activation is active; use SET_DEFAULT_PROFILE",
+                                           .include_id = true};
+        }
+        if (operation == PROFILE_ACTIVATE && activation_references != NULL && !activation_storage_ready) {
+            return (bell_profiles_result_t){.error = "Profile activation storage unavailable", .include_id = true};
+        }
+#endif
         if (!profile->enabled) {
             return (bell_profiles_result_t){.error = "Disabled profile cannot be activated", .include_id = true};
         }
-        candidate.active_id = id;
-        *changed = id != live.active_id;
+        candidate.default_id = id;
+        *changed = id != live.default_id;
     } else {
         if (id == BELL_DEFAULT_PROFILE_ID) {
             return (bell_profiles_result_t){.error = "Default profile cannot be deleted", .include_id = true};
         }
-        if (id == live.active_id) {
+#ifdef CONFIG_SMARTBELL_PROFILE_SCHEDULING
+        if (activation_references != NULL && !activation_storage_ready) {
+            return (bell_profiles_result_t){.error = "Unable to verify profile activation references", .include_id = true};
+        }
+        if (activation_references != NULL && activation_references(id)) {
+            return (bell_profiles_result_t){.error = "Profile is referenced by an activation period",
+                                           .include_id = true};
+        }
+#endif
+        if (id == live.default_id) {
             return (bell_profiles_result_t){.error = "Switch to another profile first", .include_id = true};
         }
         size_t count;
@@ -384,11 +446,19 @@ static bell_profiles_result_t modify(profile_operation_t operation, int32_t id, 
             if (result.error == NULL && changed) {
                 const char *reason = save_candidate();
                 if (reason == NULL) {
-                    if (candidate.active_id != live.active_id) {
+                    int32_t prior_active = bell_profiles_active_id_locked();
+#ifdef CONFIG_SMARTBELL_PROFILE_SCHEDULING
+                    int index = operation == PROFILE_UPDATE ? find_profile(&live, id) : -1;
+                    if (candidate.default_id != live.default_id ||
+                        (index >= 0 && candidate.items[index].enabled != live.items[index].enabled)) {
+                        event = BELL_PROFILES_SELECTION_CHANGED;
+                    }
+#endif
+                    live = candidate;
+                    committed_active = bell_profiles_active_id_locked();
+                    if (committed_active != prior_active) {
                         event = BELL_PROFILES_ACTIVE_CHANGED;
                     }
-                    live = candidate;
-                    committed_active = live.active_id;
                 } else {
                     event = write_blocked ? BELL_PROFILES_STORAGE_UNCERTAIN : BELL_PROFILES_UNCHANGED;
                     result = (bell_profiles_result_t){.error = reason, .include_id = true, .save_failed = true};
@@ -402,7 +472,7 @@ static bell_profiles_result_t modify(profile_operation_t operation, int32_t id, 
         observer.end(event);
     }
     if (committed_active > 0) {
-        static const char *const actions[] = {"created", "updated", "deleted", "activated"};
+        static const char *const actions[] = {"created", "updated", "deleted", "activated", "saved as default"};
         ESP_LOGI(TAG, "Profile %" PRId32 " %s and committed, active profile %" PRId32,
                  id, actions[operation], committed_active);
     } else if (failed_save != NULL) {
@@ -433,6 +503,13 @@ bell_profiles_result_t bell_profiles_set_active(int32_t id)
     return modify(PROFILE_ACTIVATE, id, NULL);
 }
 
+#ifdef CONFIG_SMARTBELL_PROFILE_SCHEDULING
+bell_profiles_result_t bell_profiles_set_default(int32_t id)
+{
+    return modify(PROFILE_SET_DEFAULT, id, NULL);
+}
+#endif
+
 static esp_err_t copy_profile(int32_t id, bell_profile_t *profile)
 {
     if (profile == NULL) {
@@ -443,7 +520,7 @@ static esp_err_t copy_profile(int32_t id, bell_profile_t *profile)
     }
     esp_err_t error = ESP_ERR_INVALID_STATE;
     if (loaded) {
-        int index = find_profile(&live, id == 0 ? live.active_id : id);
+        int index = find_profile(&live, id == 0 ? bell_profiles_active_id_locked() : id);
         error = index >= 0 ? ESP_OK : ESP_ERR_NOT_FOUND;
         if (index >= 0) {
             *profile = live.items[index];
@@ -478,7 +555,7 @@ esp_err_t bell_profiles_get_all(bell_profiles_snapshot_t *snapshot)
             error = count_schedules(live.items[i].id, &snapshot->schedule_counts[i]);
         }
         if (error == ESP_OK) {
-            snapshot->active_id = live.active_id;
+            snapshot->active_id = bell_profiles_active_id_locked();
             snapshot->count = live.count;
             memcpy(snapshot->items, live.items, live.count * sizeof(live.items[0]));
         }
@@ -493,7 +570,7 @@ bool bell_profiles_is_active_and_enabled(int32_t id)
         return false;
     }
     bool active = false;
-    if (bell_profiles_storage_stable_locked() && id == live.active_id) {
+    if (bell_profiles_storage_stable_locked() && id == bell_profiles_active_id_locked()) {
         int index = find_profile(&live, id);
         active = index >= 0 && live.items[index].enabled;
     }
