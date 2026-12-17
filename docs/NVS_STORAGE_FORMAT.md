@@ -109,6 +109,16 @@ If power is lost after staging, or between the boot commits, the next boot sees 
 
 For a planned rollback to Arduino V1.8, use a nondefault PIN beginning with `1` through `9` and finish the PIN transition before flashing the reference image. The original reference treats leading-zero PINs as invalid, including the M10 pending sentinel for `000000`. The partition table, namespace and key types retain their original layout. [Arduino PIN validation](../reference_arduino/BellSecurity.cpp).
 
+### Configurable factory pairing PIN
+
+M13 lets a build select its six-digit factory PIN. A saved active `pairpin` survives a reflash. Physical recovery still writes the legacy value `123456` to `pending` as its recovery marker. On the next boot, the firmware resolves that marker to the build's chosen factory PIN and requires a change. The marker also lets interrupted first-time setup of a custom factory PIN resume without granting unrestricted access. `bellsec` key names and value types remain compatible. [Factory PIN setup](M13_MENUCONFIG_GUIDE.md#set-the-factory-pairing-pin).
+
+### Rollback from an M15 build
+
+Current firmware uses `bellsec/pairpin` and `bellsec/pending` as U32 and `bellsec/needchg` as U8. An obsolete `bellsec/setup_used` record is ignored and left in flash. A valid saved PIN and existing Bluetooth bonds carry through ordinary startup. A valid staged `pending` change or recovery completes through the M10 transaction above.
+
+If interrupted M15 initialization left a `needchg` flag without `pairpin` or a valid legacy recovery marker, the restored validation keeps BLE unavailable and preserves the stored records. Make a backup before investigating that condition. [NVS backup procedure](#back-up-the-original-device-before-flashing).
+
 ## Partition compatibility
 
 The sketch supplies no partition CSV or board-menu selection for the deployed device. The observed requirement is the default NVS partition with room for app keys, BLE bonds and SDK state. The sketch contains no filesystem or OTA application code. The installed Arduino core 3.3.4 board definition for ESP32 Dev Module offers several partition schemes. Its *default 4 MB* table is shown below for comparison. Read the original board's table to establish which scheme was actually flashed.
@@ -117,7 +127,7 @@ The sketch supplies no partition CSV or board-menu selection for the deployed de
 | --- | --- |
 | Installed Arduino core `tools/partitions/default.csv` | `nvs` `0x9000 / 0x5000`, `otadata` `0xe000 / 0x2000`, `app0` `0x10000 / 0x140000`, `app1` `0x150000 / 0x140000`, `spiffs` `0x290000 / 0x160000`, `coredump` `0x3f0000 / 0x10000` |
 | M0–M3 single-app IDF table, 4 MB configuration | `nvs` `0x9000 / 0x6000`, `phy_init` `0xf000 / 0x1000`, `factory` `0x10000 / 0x100000` |
-| M4–M10 custom ESP-IDF table, 4 MB configuration | `nvs` `0x9000 / 0x5000`, unassigned `0xe000–0xffff`, `factory` `0x10000 / 0x100000` |
+| M4–M14 custom ESP-IDF table, 4 MB configuration | `nvs` `0x9000 / 0x5000`, unassigned `0xe000–0xffff`, `factory` `0x10000 / 0x100000` |
 
 M4 `idf.py flash` writes bootloader at `0x1000`, partition table at `0x8000` and the application at `0x10000`. The generated flash list contains those three images. The selected `nvs` range and the unassigned gap are outside their sector erase ranges. A full flash still replaces the old bootloader, partition table and the start of Arduino's `app0` in the common layout. Verify the exact build and original map before an in-place test. M0–M3 used a larger NVS extent and did not initialize application NVS. The current partition table on a previously flashed board does not establish its original NVS geometry. [M4 partition table](../firmware/partitions.csv), [ESP-IDF v5.5.4 partition tables](https://docs.espressif.com/projects/esp-idf/en/v5.5.4/esp32/api-guides/partition-tables.html), [esptool flash and erase ranges](https://docs.espressif.com/projects/esptool/en/release-v4/esp32/esptool/basic-commands.html#erasing-flash-before-write).
 

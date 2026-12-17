@@ -25,7 +25,7 @@ See [M0 hardware test](MIGRATION_ROADMAP.md#m0-hardware-test) for the USB-only t
 
 ## Configure native ESP-IDF pin assignments
 
-From `firmware/`, run `idf.py menuconfig` and open **SmartBell → Pin assignments**. Save the settings, build the firmware, and flash it after matching the wiring to the selected pins.
+From `firmware/`, run `idf.py menuconfig` and open **SmartBell Configuration → Hardware Configuration**. Save the settings, build the firmware, and flash it after matching the wiring to the selected pins.
 
 | Setting | Fresh build default |
 | --- | --- |
@@ -33,12 +33,12 @@ From `firmware/`, run `idf.py menuconfig` and open **SmartBell → Pin assignmen
 | Relay GPIO | GPIO16 |
 | DS3231 SDA GPIO | GPIO21 |
 | DS3231 SCL GPIO | GPIO22 |
-| PIN recovery button GPIO | GPIO25 |
+| PIN recovery button GPIO | GPIO4 (GPIO25 in the saved rollback configuration) |
 
 Give each signal a distinct GPIO. The build rejects invalid GPIO numbers, input-only GPIOs, flash pins GPIO6–11, and the active UART console pins. The recovery button uses the ESP32's internal pull-up. Check your module pinout for pins reserved by memory or other hardware. GPIO16 and GPIO17 can be reserved by PSRAM, and strapping pins need the correct levels at boot. [ESP32 GPIO guide](https://docs.espressif.com/projects/esp-idf/en/v5.5.4/esp32/api-reference/peripherals/gpio.html).
 
 ## Native M10 PIN recovery button
 
-Set **PIN recovery button GPIO** to **4** for a unit wired to the compiled Arduino source. The existing GPIO4 setting in the local build was carried forward. The selected pin appears in `GET_SECURITY_STATUS` and in the boot log.
+The saved rollback build uses **GPIO25**. Set **PIN recovery button GPIO** to **4** for a unit wired to the compiled Arduino source. The selected pin appears in `GET_SECURITY_STATUS` and in the boot log.
 
-Wire the selected GPIO through a normally open push button to GND. Set **SmartBell → PIN recovery button hold time (ms)** in `idf.py menuconfig`. The default is 10000 ms and the range is 1000–60000 ms. The monitor arms after a stable HIGH release and stages recovery after a continuous sampled LOW hold for the selected time plus 50 ms of debounce. Press and release messages appear even with quiet serial logging. A hold that spans the restart must be released before the monitor can arm again. [M10 recovery test](M10_PIN_MANAGEMENT_TEST.md#physical-pin-recovery), [ESP32 GPIO guide](https://docs.espressif.com/projects/esp-idf/en/v5.5.4/esp32/api-reference/peripherals/gpio.html).
+Wire the selected GPIO through a normally open push button to GND. Set **SmartBell Configuration → Security Configuration → PIN recovery button hold time (ms)** in `idf.py menuconfig`. The default is 10000 ms and the range is 1000–60000 ms. The monitor arms after a stable HIGH release and stages recovery after a continuous sampled LOW hold for the selected time plus 50 ms of debounce. Press and release messages appear even with quiet serial logging. A hold that spans the restart must be released before the monitor can arm again. [M10 recovery test](M10_PIN_MANAGEMENT_TEST.md#physical-pin-recovery), [ESP32 GPIO guide](https://docs.espressif.com/projects/esp-idf/en/v5.5.4/esp32/api-reference/peripherals/gpio.html).
