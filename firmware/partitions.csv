@@ -3,3 +3,5 @@
 nvs,     data, nvs,     0x9000,  0x5000,
 # Leave 0xe000-0xffff free of M4 partitions to preserve legacy OTA metadata.
 factory, app,  factory, 0x10000, 1M,
+# Reserve separate NVS for schedules, profiles, holidays, and activation periods.
+smartbell_data, data, nvs, 0x110000, 0x10000,
