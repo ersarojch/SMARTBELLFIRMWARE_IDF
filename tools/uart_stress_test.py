@@ -75,7 +75,7 @@ def exercise(fd, args, results):
                     if line is None:
                         raise TimeoutError("reply timed out")
                     body = line.lstrip()
-                    if body.startswith((b"[SECURITY]", b"[SMARTBELL]")) or not body.startswith((b"{", b"[")):
+                    if body.startswith((b"[CONFIG]", b"[IDENTITY]", b"[SECURITY]", b"[SMARTBELL]")) or not body.startswith((b"{", b"[")):
                         result["other_lines"] += 1
                         continue
                     result["status"] = reply_status(command, json.loads(line.decode("utf-8")))
