@@ -23,12 +23,12 @@ static bool fail_relay_on;
 
 static void expect_off(void)
 {
-    assert(led == 0 && relay == 1);
+    assert(led == !BELL_LED_ACTIVE_LEVEL && relay == !BELL_RELAY_ACTIVE_LEVEL);
 }
 
 static void expect_on(void)
 {
-    assert(led == 1 && relay == 0);
+    assert(led == BELL_LED_ACTIVE_LEVEL && relay == BELL_RELAY_ACTIVE_LEVEL);
 }
 
 esp_err_t gpio_config(const gpio_config_t *config)
@@ -161,6 +161,16 @@ static void test_manual_stop_and_stale_callback(void)
     expect_off();
 }
 
+static void test_manual_stop_retries_off(void)
+{
+    assert(bell_output_start(3000) == ESP_OK);
+    unsigned before = off_attempts;
+    failed_off_writes = 1;
+    assert(bell_output_stop() == ESP_OK);
+    expect_off();
+    assert(off_attempts == before + 2 && !timer.active && !bell_output_is_ringing());
+}
+
 static void test_start_failure_and_gpio_rollback(void)
 {
     start_error = ESP_ERR_NO_MEM;
@@ -212,11 +222,8 @@ static void test_relay_inactive_after_transient_expiry_fault(void)
     unsigned before = off_attempts;
     failed_off_writes = 1;
     expire();
-    assert(off_attempts > before);
-    if (relay != !BELL_RELAY_ACTIVE_LEVEL) {
-        fprintf(stderr, "Expiry attempted relay-off, but the injected write error left relay active with no timer armed.\n");
-    }
-    assert(relay == !BELL_RELAY_ACTIVE_LEVEL);
+    expect_off();
+    assert(off_attempts == before + 2 && !timer.active && !bell_output_is_ringing());
 }
 
 int main(int argc, char **argv)
@@ -229,6 +236,7 @@ int main(int argc, char **argv)
     RUN_CASE(test_output_initialization_and_retry);
     RUN_CASE(test_duration_limits_and_normal_expiry);
     RUN_CASE(test_manual_stop_and_stale_callback);
+    RUN_CASE(test_manual_stop_retries_off);
     RUN_CASE(test_start_failure_and_gpio_rollback);
     RUN_CASE(test_concurrent_start);
 }

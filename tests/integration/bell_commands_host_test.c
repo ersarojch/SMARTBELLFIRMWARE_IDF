@@ -974,15 +974,21 @@ static void test_schedule_protection(void)
 static void test_pin_change_command(void)
 {
     static bell_ble_transfer_t transfer;
-    mock_nvs_pairpin = (mock_nvs_scalar_t){NVS_TYPE_U32, BELL_SECURITY_DEFAULT_PIN};
+    mock_nvs_pairpin = (mock_nvs_scalar_t){NVS_TYPE_U32, BELL_SECURITY_LEGACY_FACTORY_PIN};
     mock_nvs_needchg = (mock_nvs_scalar_t){NVS_TYPE_U8, 1};
-    assert(bell_security_init() == ESP_OK && bell_security_is_ready());
+    assert(bell_security_init() == ESP_OK && bell_security_is_ready() && bell_security_pin_change_required());
+    const unsigned commits = mock_nvs_security_commits;
+    const char *current_pin = "123456";
 
-    static const char request[] = "{\"cmd\":\"CHANGE_PIN\",\"current_pin\":\"123456\",\"new_pin\":\"000042\"}";
+    const char *new_pin = strcmp(BELL_SECURITY_FACTORY_PIN_TEXT, "000042") == 0 ? "000043" : "000042";
+    char request[96];
+    int request_length = snprintf(request, sizeof(request),
+                                  "{\"cmd\":\"CHANGE_PIN\",\"current_pin\":\"%s\",\"new_pin\":\"%s\"}", current_pin, new_pin);
+    assert(request_length > 0 && (size_t)request_length < sizeof(request));
     static const char reply[] = "{\"status\":\"success\",\"cmd\":\"CHANGE_PIN\",\"message\":\"PIN staged; rebooting\"}";
     const bell_command_context_t unauthed = {.transport = BELL_TRANSPORT_BLE};
     size_t length = 1;
-    assert(bell_commands_process(request, sizeof(request) - 1, &unauthed,
+    assert(bell_commands_process(request, (size_t)request_length, &unauthed,
                                  transfer.response, sizeof(transfer.response), &length) == ESP_ERR_INVALID_STATE);
     assert(length == 0);
     expect_uart(request, JSON_REPLY("error", "CHANGE_PIN", "Unknown command"));
@@ -992,16 +998,19 @@ static void test_pin_change_command(void)
         "{\"cmd\":\"CHANGE_PIN\",\"current_pin\":\"000111\",\"current_pin\":\"123456\",\"new_pin\":\"000042\"}";
     expect_reply(&factory_ble, duplicate, sizeof(duplicate) - 1,
                  JSON_REPLY("error", "CHANGE_PIN", "Use 6-digit PIN strings"));
-    static const char wrong[] = "{\"cmd\":\"CHANGE_PIN\",\"current_pin\":\"123455\",\"new_pin\":\"000042\"}";
-    expect_reply(&factory_ble, wrong, sizeof(wrong) - 1, JSON_REPLY("error", "CHANGE_PIN", "Current PIN incorrect"));
-    assert(mock_nvs_pending.type == NVS_TYPE_ANY && mock_nvs_security_commits == 0);
+    char wrong[sizeof(request)];
+    int wrong_length = snprintf(wrong, sizeof(wrong), "{\"cmd\":\"CHANGE_PIN\",\"current_pin\":\"%s\",\"new_pin\":\"%s\"}",
+                                strcmp(current_pin, "123455") == 0 ? "123454" : "123455", new_pin);
+    assert(wrong_length > 0 && (size_t)wrong_length < sizeof(wrong));
+    expect_reply(&factory_ble, wrong, (size_t)wrong_length, JSON_REPLY("error", "CHANGE_PIN", "Current PIN incorrect"));
+    assert(mock_nvs_pending.type == NVS_TYPE_ANY && mock_nvs_security_commits == commits);
 
     bell_ble_transfer_result_t command = feed_multipart(&transfer, request);
     assert(bell_commands_process(command.bytes, command.length, &factory_ble,
                                  transfer.response, sizeof(transfer.response), &length) == ESP_OK);
     assert(length == sizeof(reply) - 1 && strcmp(transfer.response, reply) == 0);
-    assert(mock_nvs_pending.type == NVS_TYPE_U32 && mock_nvs_pending.value == 42);
-    assert(mock_nvs_pairpin.value == BELL_SECURITY_DEFAULT_PIN && mock_nvs_needchg.value == 1);
+    assert(mock_nvs_pending.type == NVS_TYPE_U32 && mock_nvs_pending.value == strtoul(new_pin, NULL, 10));
+    assert(mock_nvs_pairpin.value == strtoul(current_pin, NULL, 10) && mock_nvs_needchg.value == 1);
     assert(bell_security_restart_pending() && !bell_security_restart_due(100));
 
     bell_ble_transfer_result_t frame = bell_ble_transfer_reply(&transfer, length, BELL_BLE_SHORT_TX_BYTES, 100);
@@ -1100,6 +1109,9 @@ static void test_profile_key_disappears_during_read(void)
                 (int)active.id, mock_nvs_profile_commits);
     }
     assert(result == ESP_ERR_INVALID_RESPONSE && mock_nvs_profile_commits == 0 && mock_nvs_profiles == profiles_2);
+    mock_nvs_profiles = NULL;
+    mock_nvs_profile_read_error = ESP_OK;
+    assert(bell_profiles_load() == ESP_ERR_INVALID_STATE && mock_nvs_profile_commits == 0);
 }
 
 static void test_schedule_key_disappears_during_read(void)
@@ -1118,6 +1130,9 @@ static void test_schedule_key_disappears_during_read(void)
         fprintf(stderr, "Indexed schedule list became unreadable, but %zu schedules were reported as valid.\n", count);
     }
     assert(result == ESP_ERR_INVALID_RESPONSE && mock_nvs_writes == 0 && strcmp(mock_nvs_list, legacy_list) == 0);
+    mock_nvs_list_exists = false;
+    mock_nvs_read_error = ESP_OK;
+    assert(bell_schedule_load() == ESP_ERR_INVALID_STATE && mock_nvs_writes == 0);
 }
 
 int main(int argc, char **argv)

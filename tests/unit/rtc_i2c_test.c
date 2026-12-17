@@ -33,7 +33,7 @@ esp_err_t i2c_master_bus_add_device(i2c_master_bus_handle_t bus, const i2c_devic
                                      i2c_master_dev_handle_t *device)
 {
     assert(bus == &bus_token && config->device_address == 0x68 && config->dev_addr_length == I2C_ADDR_BIT_LEN_7);
-    assert(config->scl_speed_hz == 100000);
+    assert(config->scl_speed_hz == RTC_I2C_FREQUENCY);
     ++devices;
     *device = &device_token;
     return ESP_OK;

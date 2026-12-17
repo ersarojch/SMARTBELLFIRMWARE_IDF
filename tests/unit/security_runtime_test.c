@@ -12,7 +12,7 @@
 static char logs[4096];
 static size_t log_length;
 static unsigned task_creates;
-static int level = 1;
+static int level = !BELL_SECURITY_RESET_ACTIVE_LEVEL;
 
 void host_log(const char *tag, const char *format, ...)
 {
@@ -30,7 +30,9 @@ void host_log(const char *tag, const char *format, ...)
 esp_err_t gpio_config(const gpio_config_t *config)
 {
     assert(config->pin_bit_mask == (1ULL << BELL_SECURITY_RESET_GPIO));
-    assert(config->mode == GPIO_MODE_INPUT && config->pull_up_en == GPIO_PULLUP_ENABLE);
+    assert(config->mode == GPIO_MODE_INPUT);
+    assert(config->pull_up_en == (BELL_SECURITY_RESET_ACTIVE_LEVEL ? GPIO_PULLUP_DISABLE : GPIO_PULLUP_ENABLE));
+    assert(config->pull_down_en == (BELL_SECURITY_RESET_ACTIVE_LEVEL ? GPIO_PULLDOWN_ENABLE : GPIO_PULLDOWN_DISABLE));
     return ESP_OK;
 }
 
@@ -87,23 +89,23 @@ static void test_mocked_recovery_button_and_restart_deadline(void)
     bell_security_button_t button = {0};
     poll_recovery_button(&button, 50);
     assert(button.armed);
-    level = 0;
+    level = BELL_SECURITY_RESET_ACTIVE_LEVEL;
     poll_recovery_button(&button, 100);
     poll_recovery_button(&button, 150);
     assert(strstr(logs, "PIN recovery button pressed") != NULL);
-    level = 1;
+    level = !BELL_SECURITY_RESET_ACTIVE_LEVEL;
     poll_recovery_button(&button, 600);
     poll_recovery_button(&button, 650);
     assert(strstr(logs, "PIN recovery button released") != NULL && mock_nvs_security_commits == 0);
 
     int64_t hold = BELL_SECURITY_RESET_HOLD_MS + BELL_SECURITY_BUTTON_DEBOUNCE_MS;
-    level = 0;
+    level = BELL_SECURITY_RESET_ACTIVE_LEVEL;
     poll_recovery_button(&button, 1000);
     poll_recovery_button(&button, 1000 + hold - 1);
     assert(mock_nvs_security_commits == 0 && !bell_security_restart_pending());
     poll_recovery_button(&button, 1000 + hold);
     poll_recovery_button(&button, 1200 + hold);
-    assert(mock_nvs_pending.value == BELL_SECURITY_DEFAULT_PIN && mock_nvs_security_commits == 1);
+    assert(mock_nvs_pending.value == BELL_SECURITY_LEGACY_FACTORY_PIN && mock_nvs_security_commits == 1);
     assert(!bell_security_restart_due(1399 + hold) && bell_security_restart_due(1400 + hold));
     assert(mock_nvs_profiles == profiles && strcmp(mock_nvs_holidays, "[]") == 0 && strcmp(mock_nvs_list, "[]") == 0);
     assert(strstr(logs, "000571") == NULL);
@@ -111,12 +113,13 @@ static void test_mocked_recovery_button_and_restart_deadline(void)
 
 static void test_pairing_secrets_absent_from_logs(void)
 {
+    const char *new_pin = strcmp(BELL_SECURITY_FACTORY_PIN_TEXT, "052741") == 0 ? "052742" : "052741";
     init_security();
     assert(strcmp(bell_security_stage_pin_change("951246", "052741"), "Current PIN incorrect") == 0);
-    assert(bell_security_stage_pin_change("000571", "052741") == NULL);
+    assert(bell_security_stage_pin_change("000571", new_pin) == NULL);
     bell_security_pin_reply_ready(true, 50);
     assert(strstr(logs, "PIN change acknowledgment queued") != NULL);
-    assert(strstr(logs, "000571") == NULL && strstr(logs, "052741") == NULL && strstr(logs, "951246") == NULL);
+    assert(strstr(logs, "000571") == NULL && strstr(logs, new_pin) == NULL && strstr(logs, "951246") == NULL);
 }
 
 int main(int argc, char **argv)

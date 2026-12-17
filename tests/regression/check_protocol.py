@@ -10,7 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACT = json.loads((ROOT / "tests/fixtures/flutter_contract.json").read_text())
-VERB = r"(?:GET|ADD|UPDATE|DELETE|SET|SYNC|TEST|CHANGE|STOP|CLEAR)_[A-Z_]+"
+VERB = r"(?:GET|ADD|UPDATE|DELETE|SET|SYNC|TEST|CHANGE|STOP|CLEAR|ENABLE)_[A-Z_]+"
 
 
 def names(text, quote):
@@ -30,6 +30,17 @@ class Inventory(unittest.TestCase):
         self.assertEqual(native - app, set(CONTRACT["firmware_only"]))
         self.assertTrue(app <= native)
 
+    def test_profile_scheduler_commands_are_additive(self):
+        commands = ROOT / "firmware/components/bell_commands"
+        original = names((commands / "bell_commands.c").read_text(), '"')
+        added = names((commands / "profile_scheduler_commands.c").read_text(), '"')
+        self.assertEqual(added, {
+            "SET_DEFAULT_PROFILE", "GET_DEFAULT_PROFILE", "ADD_PROFILE_SCHEDULE",
+            "GET_PROFILE_SCHEDULES", "GET_PROFILE_SCHEDULE", "UPDATE_PROFILE_SCHEDULE",
+            "ENABLE_PROFILE_SCHEDULE", "DELETE_PROFILE_SCHEDULE", "GET_PROFILE_SCHEDULER_STATUS",
+        })
+        self.assertFalse(added & original)
+
     def test_reviewed_app_transport(self):
         source = os.environ.get("SMARTBELL_FLUTTER_SOURCE")
         if source is None:
@@ -38,9 +49,20 @@ class Inventory(unittest.TestCase):
         for path, expected in CONTRACT["command_sources"].items():
             self.assertEqual(names((root / path).read_text(), "'"), set(expected))
         app_profile = (root / "lib/ble/ble_profile.dart").read_text()
+        app_controller = (root / "lib/ble/ble_controller.dart").read_text()
+        recent_store = (root / "lib/ble/recent_device_store.dart").read_text()
         native = (ROOT / "firmware/components/bell_ble/bell_ble.c").read_text()
+        config_dir = ROOT / "firmware/components/bell_config"
+        config = (config_dir / "Kconfig.projbuild").read_text()
+        legacy = re.search(r'config SMARTBELL_BLE_LEGACY_NAME\s+string[^\n]+\n\s+default "([^"]+)"', config)
+        self.assertIsNotNone(legacy)
+        self.assertEqual(legacy[1], CONTRACT["device_name"])
         self.assertIn(CONTRACT["device_name"], app_profile)
-        self.assertIn(CONTRACT["device_name"], native)
+        self.assertIn("device.serviceUuids.contains(serviceUuid)", app_profile)
+        self.assertIn("withServices: const []", app_controller)
+        self.assertIn("_devices[device.id] = device", app_controller)
+        self.assertIn("seenIds.add(device.id)", recent_store)
+        self.assertIn("bell_identity_get_ble_name()", native)
         uuids = re.findall(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", app_profile)
         self.assertEqual(uuids[0], CONTRACT["service_uuid"])
         self.assertEqual(len(uuids), 4)
@@ -54,6 +76,19 @@ class Inventory(unittest.TestCase):
         for control in CONTRACT["controls"]:
             self.assertIn(control, unfold)
             self.assertIn(control, firmware)
+
+    def test_reviewed_app_scopes_schedule_editor(self):
+        source = os.environ.get("SMARTBELL_FLUTTER_SOURCE")
+        if source is None:
+            self.skipTest("set SMARTBELL_FLUTTER_SOURCE to the reviewed app checkout for source comparison")
+        root = Path(source)
+        connection = (root / "lib/ui/ble_connection_screen.dart").read_text()
+        editor = (root / "lib/ui/add_schedule_screen.dart").read_text()
+        schedule = (root / "lib/schedules/bell_schedule.dart").read_text()
+        self.assertIn("selectedProfileId: _selectedProfileId", connection)
+        self.assertIn("_profileId = schedule?.profileId ?? widget.selectedProfileId", editor)
+        self.assertIn("profileId: _profileId", editor)
+        self.assertRegex(schedule, r"""if \(profileId != null\) 'profile_id': profileId""")
 
 
 class CaseResult(unittest.TextTestResult):

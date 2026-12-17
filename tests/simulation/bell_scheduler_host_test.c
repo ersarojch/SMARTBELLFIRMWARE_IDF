@@ -4,6 +4,7 @@
 #include <time.h>
 
 #include "bell_commands.h"
+#include "bell_json.h"
 #include "bell_nvs_host_mock.h"
 #include "bell_storage.h"
 #include "calendar_events.h"
@@ -598,9 +599,34 @@ static void test_accelerated_calendar(void)
     assert(max_first_delay_us < BELL_SCHEDULER_RTC_POLL_MS * 1000);
 }
 
+#ifdef CONFIG_SMARTBELL_PROFILE_SCHEDULING
+#include "m24_profile_scheduler_cases.h"
+#else
+static void test_profile_feature_disabled(void)
+{
+    mock_nvs_profile_sched = "[1,1,[[1,2,20261215,0,20261216,0,true]]]";
+    expect("{\"cmd\":\"GET_PROFILE_SCHEDULER_STATUS\"}", "\"status\":\"error\"", "Unknown command");
+    expect("{\"cmd\":\"SET_ACTIVE_PROFILE\",\"id\":1}", "\"status\":\"success\"", "Active profile changed");
+    expect("{\"cmd\":\"GET_PROFILES\"}", "\"status\":\"success\"", "\"active_profile_id\":1");
+    expect("{\"cmd\":\"ADD_SCHEDULE\",\"id\":4,\"type\":\"WEEKLY\",\"days\":[2],\"time\":\"09:00\",\"duration\":1000}",
+           "\"status\":\"success\"", "saved to flash");
+    assert(mock_nvs_profile_sched_writes == 0 && strstr(mock_nvs_profile_sched, "[1,1,[[1,2,") != NULL);
+}
+#endif
+
 int main(int argc, char **argv)
 {
     RUN_CASE(test_bench_gate);
+#ifdef CONFIG_SMARTBELL_PROFILE_SCHEDULING
+    if (argc == 2) {
+        return run_profile_scheduler_cases(argv[1]);
+    }
+#else
+    if (argc == 2 && strcmp(argv[1], "profile-disabled") == 0) {
+        RUN_CASE(test_profile_feature_disabled);
+        return 0;
+    }
+#endif
     if (argc == 2 && strcmp(argv[1], "uncertain-holiday") == 0) {
         RUN_CASE(test_uncertain_holiday_commit);
         return 0;

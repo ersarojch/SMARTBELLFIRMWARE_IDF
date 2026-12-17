@@ -9,6 +9,9 @@ const char *mock_nvs_profiles;
 char mock_nvs_list[4000];
 bool mock_nvs_list_exists;
 const char *mock_nvs_holidays;
+const char *mock_nvs_profile_sched;
+size_t mock_nvs_available_entries = 504;
+unsigned mock_nvs_profile_sched_writes;
 unsigned mock_nvs_writes;
 unsigned mock_nvs_commits;
 unsigned mock_nvs_profile_writes;
@@ -19,20 +22,23 @@ esp_err_t mock_nvs_init_error;
 esp_err_t mock_nvs_read_error;
 esp_err_t mock_nvs_profile_read_error;
 esp_err_t mock_nvs_holiday_read_error;
+esp_err_t mock_nvs_profile_sched_read_error;
 esp_err_t mock_nvs_open_write_error;
 esp_err_t mock_nvs_write_error;
 esp_err_t mock_nvs_commit_error;
 mock_nvs_scalar_t mock_nvs_pairpin = {.type = NVS_TYPE_ANY};
 mock_nvs_scalar_t mock_nvs_pending = {.type = NVS_TYPE_ANY};
 mock_nvs_scalar_t mock_nvs_needchg = {.type = NVS_TYPE_ANY};
+mock_nvs_scalar_t mock_nvs_setup_used = {.type = NVS_TYPE_ANY};
 unsigned mock_nvs_security_commits;
 unsigned mock_nvs_security_fail_commit_at;
 
 static char staged[sizeof(mock_nvs_list)];
 static char stored_profiles[sizeof(mock_nvs_list)];
 static char stored_holidays[sizeof(mock_nvs_list)];
+static char stored_profile_sched[sizeof(mock_nvs_list)];
 static bool staged_write;
-static enum { LIST, PROFILES, HOLIDAYS } staged_key;
+static enum { LIST, PROFILES, HOLIDAYS, PROFILE_SCHED } staged_key;
 static mock_nvs_scalar_t staged_scalar;
 static mock_nvs_scalar_t *scalar_target;
 static bool open;
@@ -44,16 +50,25 @@ esp_err_t nvs_flash_init(void)
     return mock_nvs_init_error;
 }
 
+esp_err_t nvs_get_stats(const char *partition, nvs_stats_t *stats)
+{
+    assert(partition == NULL);
+    *stats = (nvs_stats_t){.available_entries = mock_nvs_available_entries};
+    return ESP_OK;
+}
+
 esp_err_t nvs_open(const char *name_space, nvs_open_mode_t mode, nvs_handle_t *handle)
 {
     assert(!open);
     security = strcmp(name_space, "bellsec") == 0;
     assert(security || strcmp(name_space, "smartbell") == 0);
     bool absent = security ? mock_nvs_pairpin.type == NVS_TYPE_ANY && mock_nvs_pending.type == NVS_TYPE_ANY &&
-                             mock_nvs_needchg.type == NVS_TYPE_ANY
+                             mock_nvs_needchg.type == NVS_TYPE_ANY &&
+                             mock_nvs_setup_used.type == NVS_TYPE_ANY
                            : !mock_nvs_list_exists && mock_nvs_holidays == NULL && mock_nvs_profiles == NULL &&
                              mock_nvs_read_error == ESP_OK && mock_nvs_profile_read_error == ESP_OK &&
-                             mock_nvs_holiday_read_error == ESP_OK;
+                             mock_nvs_holiday_read_error == ESP_OK && mock_nvs_profile_sched == NULL &&
+                             mock_nvs_profile_sched_read_error == ESP_OK;
     if (mode == NVS_READONLY && absent) {
         return ESP_ERR_NVS_NOT_FOUND;
     }
@@ -80,6 +95,11 @@ esp_err_t nvs_get_str(nvs_handle_t handle, const char *key, char *value, size_t 
             return mock_nvs_profile_read_error;
         }
         text = mock_nvs_profiles;
+    } else if (strcmp(key, "profile_sched") == 0) {
+        if (mock_nvs_profile_sched_read_error != ESP_OK) {
+            return mock_nvs_profile_sched_read_error;
+        }
+        text = mock_nvs_profile_sched;
     } else {
         assert(strcmp(key, "holidays") == 0);
         if (mock_nvs_holiday_read_error != ESP_OK) {
@@ -107,6 +127,9 @@ static mock_nvs_scalar_t *security_key(const char *key)
     if (strcmp(key, "pending") == 0) {
         return &mock_nvs_pending;
     }
+    if (strcmp(key, "setup_used") == 0) {
+        return &mock_nvs_setup_used;
+    }
     assert(strcmp(key, "needchg") == 0);
     return &mock_nvs_needchg;
 }
@@ -126,6 +149,8 @@ esp_err_t nvs_find_key(nvs_handle_t handle, const char *key, nvs_type_t *type)
         exists = mock_nvs_list_exists;
     } else if (strcmp(key, "profiles") == 0) {
         exists = mock_nvs_profiles != NULL;
+    } else if (strcmp(key, "profile_sched") == 0) {
+        exists = mock_nvs_profile_sched != NULL;
     } else {
         assert(strcmp(key, "holidays") == 0);
         exists = mock_nvs_holidays != NULL;
@@ -206,6 +231,9 @@ esp_err_t nvs_set_str(nvs_handle_t handle, const char *key, const char *value)
     } else if (strcmp(key, "holidays") == 0) {
         staged_key = HOLIDAYS;
         ++mock_nvs_holiday_writes;
+    } else if (strcmp(key, "profile_sched") == 0) {
+        staged_key = PROFILE_SCHED;
+        ++mock_nvs_profile_sched_writes;
     } else {
         assert(strcmp(key, "list") == 0);
         staged_key = LIST;
@@ -237,7 +265,7 @@ esp_err_t nvs_commit(nvs_handle_t handle)
         ++mock_nvs_profile_commits;
     } else if (staged_key == HOLIDAYS) {
         ++mock_nvs_holiday_commits;
-    } else {
+    } else if (staged_key == LIST) {
         ++mock_nvs_commits;
     }
     if (mock_nvs_commit_error != ESP_OK) {
@@ -249,6 +277,9 @@ esp_err_t nvs_commit(nvs_handle_t handle)
     } else if (staged_key == HOLIDAYS) {
         strcpy(stored_holidays, staged);
         mock_nvs_holidays = stored_holidays;
+    } else if (staged_key == PROFILE_SCHED) {
+        strcpy(stored_profile_sched, staged);
+        mock_nvs_profile_sched = stored_profile_sched;
     } else {
         strcpy(mock_nvs_list, staged);
         mock_nvs_list_exists = true;

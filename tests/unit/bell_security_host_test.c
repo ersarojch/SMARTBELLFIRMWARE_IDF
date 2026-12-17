@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "bell_config.h"
@@ -13,33 +14,48 @@ static void seed_active(uint32_t pin, uint8_t required)
     mock_nvs_needchg = (mock_nvs_scalar_t){NVS_TYPE_U8, required};
 }
 
+static uint32_t configured_factory_pin(void)
+{
+    return (uint32_t)strtoul(BELL_SECURITY_FACTORY_PIN_TEXT, NULL, 10);
+}
+
 static void test_initial_load(const char *scenario)
 {
     esp_err_t expected = ESP_OK;
     bool required = true;
     unsigned commits = 0;
-    uint32_t pin = BELL_SECURITY_DEFAULT_PIN;
+    uint32_t pin = configured_factory_pin();
+    const uint32_t personal_pin = pin == 654321 ? 654322 : 654321;
 
     if (strcmp(scenario, "fresh") == 0) {
-        commits = 2;
+        commits = pin == BELL_SECURITY_LEGACY_FACTORY_PIN ? 2 : 4;
     } else if (strcmp(scenario, "interrupted-init") == 0) {
         mock_nvs_pairpin = (mock_nvs_scalar_t){NVS_TYPE_U32, pin};
         commits = 1;
     } else if (strcmp(scenario, "default-with-clear-flag") == 0) {
         mock_nvs_pairpin = (mock_nvs_scalar_t){NVS_TYPE_U32, pin};
         mock_nvs_needchg = (mock_nvs_scalar_t){NVS_TYPE_U8, 0};
+    } else if (strcmp(scenario, "legacy-default") == 0) {
+        pin = BELL_SECURITY_LEGACY_FACTORY_PIN;
+        mock_nvs_pairpin = (mock_nvs_scalar_t){NVS_TYPE_U32, pin};
+        commits = 1;
     } else if (strcmp(scenario, "legacy-pin") == 0 || strcmp(scenario, "required-with-legacy-pin") == 0) {
-        pin = 654321;
+        pin = personal_pin;
         mock_nvs_pairpin = (mock_nvs_scalar_t){NVS_TYPE_U32, pin};
         required = strcmp(scenario, "required-with-legacy-pin") == 0;
         if (required) {
             mock_nvs_needchg = (mock_nvs_scalar_t){NVS_TYPE_U8, 1};
         }
     } else if (strcmp(scenario, "legacy-idle-marker") == 0) {
-        pin = 654321;
+        pin = personal_pin;
         required = false;
         seed_active(pin, 0);
         mock_nvs_pending = (mock_nvs_scalar_t){NVS_TYPE_U32, 0};
+    } else if (strcmp(scenario, "legacy-record-with-obsolete-key") == 0) {
+        pin = personal_pin;
+        required = false;
+        seed_active(pin, 0);
+        mock_nvs_setup_used = (mock_nvs_scalar_t){NVS_TYPE_U32, 42};
     } else if (strcmp(scenario, "orphan-flag") == 0) {
         mock_nvs_needchg = (mock_nvs_scalar_t){NVS_TYPE_U8, 1};
         expected = ESP_ERR_INVALID_STATE;
@@ -63,9 +79,11 @@ static void test_initial_load(const char *scenario)
     mock_nvs_scalar_t original_pin = mock_nvs_pairpin;
     mock_nvs_scalar_t original_pending = mock_nvs_pending;
     mock_nvs_scalar_t original_flag = mock_nvs_needchg;
+    mock_nvs_scalar_t original_obsolete = mock_nvs_setup_used;
     assert(bell_security_init() == expected);
     assert(mock_nvs_security_commits == commits);
     assert(mock_nvs_pending.type == original_pending.type && mock_nvs_pending.value == original_pending.value);
+    assert(mock_nvs_setup_used.type == original_obsolete.type && mock_nvs_setup_used.value == original_obsolete.value);
     assert(bell_security_is_ready() == (expected == ESP_OK));
     uint32_t actual_pin = 0;
     if (expected == ESP_OK) {
@@ -83,23 +101,44 @@ static void test_initial_load(const char *scenario)
     }
 }
 
+static void test_resume_factory_setup(void)
+{
+    mock_nvs_pending = (mock_nvs_scalar_t){NVS_TYPE_U32, BELL_SECURITY_LEGACY_FACTORY_PIN};
+    mock_nvs_security_fail_commit_at = 2;
+    assert(bell_security_init() == ESP_ERR_NVS_INVALID_STATE);
+    assert(!bell_security_is_ready() && mock_nvs_pairpin.type == NVS_TYPE_ANY);
+    assert(mock_nvs_needchg.type == NVS_TYPE_U8 && mock_nvs_needchg.value == 1);
+    assert(mock_nvs_pending.value == BELL_SECURITY_LEGACY_FACTORY_PIN);
+
+    mock_nvs_security_fail_commit_at = 0;
+    assert(bell_security_init() == ESP_OK && bell_security_pin_change_required());
+    uint32_t passkey;
+    assert(bell_security_get_passkey(&passkey) == ESP_OK && passkey == configured_factory_pin());
+    assert(mock_nvs_pairpin.value == passkey && mock_nvs_pending.type == NVS_TYPE_ANY);
+}
+
 static void test_change(void)
 {
-    seed_active(BELL_SECURITY_DEFAULT_PIN, 1);
+    const char *current = BELL_SECURITY_FACTORY_PIN_TEXT;
+    const char *incorrect = strcmp(current, "123455") == 0 ? "123454" : "123455";
+    const char *new_pin = configured_factory_pin() == 0 ? "000042" : "000000";
+    const uint32_t pending = configured_factory_pin() == 0 ? 42 : 1000000;
+    seed_active(configured_factory_pin(), 1);
     assert(bell_security_init() == ESP_OK);
-    assert(strcmp(bell_security_stage_pin_change(NULL, "000000"), "Use 6-digit PIN strings") == 0);
-    assert(strcmp(bell_security_stage_pin_change("123456", "12345"), "Invalid six-digit PIN") == 0);
-    assert(strcmp(bell_security_stage_pin_change("123456", "00000x"), "Invalid six-digit PIN") == 0);
-    assert(strcmp(bell_security_stage_pin_change("123455", "000000"), "Current PIN incorrect") == 0);
-    assert(strcmp(bell_security_stage_pin_change("123456", "123456"), "New PIN must differ") == 0);
-    assert(mock_nvs_security_commits == 0);
+    const unsigned commits = mock_nvs_security_commits;
+    assert(strcmp(bell_security_stage_pin_change(NULL, new_pin), "Use 6-digit PIN strings") == 0);
+    assert(strcmp(bell_security_stage_pin_change(current, "12345"), "Invalid six-digit PIN") == 0);
+    assert(strcmp(bell_security_stage_pin_change(current, "00000x"), "Invalid six-digit PIN") == 0);
+    assert(strcmp(bell_security_stage_pin_change(incorrect, new_pin), "Current PIN incorrect") == 0);
+    assert(strcmp(bell_security_stage_pin_change(current, current), "New PIN must differ") == 0);
+    assert(mock_nvs_security_commits == commits);
 
-    assert(bell_security_stage_pin_change("123456", "000000") == NULL);
-    assert(mock_nvs_pending.type == NVS_TYPE_U32 && mock_nvs_pending.value == 1000000);
-    assert(mock_nvs_pairpin.value == BELL_SECURITY_DEFAULT_PIN && mock_nvs_needchg.value == 1);
-    assert(mock_nvs_security_commits == 1);
+    assert(bell_security_stage_pin_change(current, new_pin) == NULL);
+    assert(mock_nvs_pending.type == NVS_TYPE_U32 && mock_nvs_pending.value == pending);
+    assert(mock_nvs_pairpin.value == configured_factory_pin() && mock_nvs_needchg.value == 1);
+    assert(mock_nvs_security_commits == commits + 1);
     assert(bell_security_pin_change_required() && bell_security_restart_pending() && !bell_security_is_ready());
-    assert(strcmp(bell_security_stage_pin_change("123456", "987654"), "Reboot already scheduled") == 0);
+    assert(strcmp(bell_security_stage_pin_change(current, "987654"), "Reboot already scheduled") == 0);
     assert(bell_security_stage_recovery(100) == ESP_ERR_INVALID_STATE);
     assert(!bell_security_restart_due(200000));
 
@@ -111,24 +150,29 @@ static void test_change(void)
 
 static void test_stage_failure(bool uncertain)
 {
-    seed_active(42, 0);
+    const uint32_t current_pin = configured_factory_pin() == 42 ? 43 : 42;
+    const char *current = current_pin == 43 ? "000043" : "000042";
+    const char *new_pin = configured_factory_pin() == 654321 ? "654322" : "654321";
+    seed_active(current_pin, 0);
     assert(bell_security_init() == ESP_OK);
-    assert(strcmp(bell_security_stage_pin_change("000042", "123456"), "Choose a non-default PIN") == 0);
+    assert(strcmp(bell_security_stage_pin_change(current, "123456"), "Choose a non-default PIN") == 0);
+    assert(strcmp(bell_security_stage_pin_change(current, BELL_SECURITY_FACTORY_PIN_TEXT),
+                  "Choose a non-default PIN") == 0);
     if (uncertain) {
         mock_nvs_security_fail_commit_at = 1;
     } else {
         mock_nvs_write_error = ESP_ERR_NVS_NOT_ENOUGH_SPACE;
     }
-    assert(strcmp(bell_security_stage_pin_change("000042", "654321"), "Unable to stage PIN in flash") == 0);
-    assert(mock_nvs_pairpin.value == 42 && mock_nvs_needchg.value == 0 && mock_nvs_pending.type == NVS_TYPE_ANY);
+    assert(strcmp(bell_security_stage_pin_change(current, new_pin), "Unable to stage PIN in flash") == 0);
+    assert(mock_nvs_pairpin.value == current_pin && mock_nvs_needchg.value == 0 && mock_nvs_pending.type == NVS_TYPE_ANY);
     assert(!bell_security_restart_pending());
     bell_security_pin_reply_ready(true, 10);
     assert(!bell_security_restart_due(100000) && bell_security_is_ready() == !uncertain);
     if (uncertain) {
-        assert(strcmp(bell_security_stage_pin_change("000042", "654321"), "Security NVS unavailable") == 0);
+        assert(strcmp(bell_security_stage_pin_change(current, new_pin), "Security NVS unavailable") == 0);
     } else {
         mock_nvs_write_error = ESP_OK;
-        assert(bell_security_stage_pin_change("000042", "654321") == NULL);
+        assert(bell_security_stage_pin_change(current, new_pin) == NULL);
         bell_security_pin_reply_ready(false, 10);
         assert(bell_security_restart_due(6010));
     }
@@ -136,11 +180,12 @@ static void test_stage_failure(bool uncertain)
 
 static void test_recovery(void)
 {
-    seed_active(654321, 0);
+    const uint32_t personal_pin = configured_factory_pin() == 654321 ? 654322 : 654321;
+    seed_active(personal_pin, 0);
     assert(bell_security_init() == ESP_OK);
     assert(bell_security_stage_recovery(100) == ESP_OK);
-    assert(mock_nvs_pending.type == NVS_TYPE_U32 && mock_nvs_pending.value == BELL_SECURITY_DEFAULT_PIN);
-    assert(mock_nvs_pairpin.value == 654321 && mock_nvs_needchg.value == 0);
+    assert(mock_nvs_pending.type == NVS_TYPE_U32 && mock_nvs_pending.value == BELL_SECURITY_LEGACY_FACTORY_PIN);
+    assert(mock_nvs_pairpin.value == personal_pin && mock_nvs_needchg.value == 0);
     assert(!bell_security_pin_change_required() && !bell_security_is_ready());
     assert(!bell_security_restart_due(499) && bell_security_restart_due(500));
     assert(bell_security_stage_recovery(200) == ESP_ERR_INVALID_STATE && mock_nvs_security_commits == 1);
@@ -219,10 +264,13 @@ static void test_boot_change(const char *scenario)
     } else if (strcmp(scenario, "pending-all-zero") == 0) {
         expected_pending = 1000000;
     } else if (strcmp(scenario, "pending-default") == 0) {
-        expected_pending = BELL_SECURITY_DEFAULT_PIN;
+        expected_pending = BELL_SECURITY_LEGACY_FACTORY_PIN;
     }
     uint32_t expected_pin = expected_pending == 1000000 ? 0 : expected_pending;
-    bool required = expected_pin == BELL_SECURITY_DEFAULT_PIN;
+    if (expected_pending == BELL_SECURITY_LEGACY_FACTORY_PIN) {
+        expected_pin = configured_factory_pin();
+    }
+    bool required = expected_pin == configured_factory_pin();
     seed_active(654321, !required);
     mock_nvs_pending = (mock_nvs_scalar_t){NVS_TYPE_U32, expected_pending};
 
@@ -265,7 +313,9 @@ int main(int argc, char **argv)
 {
     assert(argc == 2 && bell_storage_init() == ESP_OK);
     const char *scenario = argv[1];
-    if (strcmp(scenario, "change") == 0) {
+    if (strcmp(scenario, "resume-factory-setup") == 0) {
+        test_resume_factory_setup();
+    } else if (strcmp(scenario, "change") == 0) {
         test_change();
     } else if (strncmp(scenario, "stage-", 6) == 0) {
         test_stage_failure(strcmp(scenario, "stage-uncertain") == 0);

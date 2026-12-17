@@ -75,7 +75,8 @@ class ToolTests(unittest.TestCase):
                             if mode == "malformed":
                                 os.write(master, b"{broken}\r\n")
                             reply = json.dumps({"status": "success", "cmd": command, **REPLIES[command]}).encode()
-                            os.write(master, b"I (...) harmless diagnostic\r\n" + reply[:10])
+                            os.write(master, b"[CONFIG] SmartBell | Development\r\n"
+                                     b"[IDENTITY] SmartBell-AB1234\r\nI (...) harmless diagnostic\r\n" + reply[:10])
                             os.write(master, reply[10:] + b"\r\n")
                     stdout, stderr = child.communicate(timeout=1)
                     self.assertFalse(stderr, stderr.decode())
